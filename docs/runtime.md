@@ -256,7 +256,15 @@ cleanup cannot release a replacement collector or another actor's claim.
 
 ### Execution inspection
 
-With tracing enabled, the interpreter reports `guard_result(State, Index, Result)`
+Inspection is disabled by default and is separate from ordinary tracing.
+A host opts in with `SwiWasmNode.create({statechartInspection: true, ...})`; raw
+Prolog hosts can call `statechart_wasm:set_inspection_enabled(true)`. Legacy
+`methods`/`createState` adapters can set `swiWasmStatechartInspection` to true.
+Without this opt-in, the existing trace events and callback envelope remain
+unchanged and datamodel clauses are not enumerated. Studio is one optional
+consumer of this generic facility, not a dependency of it.
+
+With both tracing and inspection enabled, the interpreter reports `guard_result(State, Index, Result)`
 and `transition_fired(State, Index)`. Indices are zero-based `<go>` order within
 the source state, including eventless and delayed transitions. Guards run once;
 inspection records their existing result. Source indices are excluded from
@@ -270,8 +278,8 @@ initialization or an external event. `chart_invoked(State, Index, Pid)` identifi
 a spawned inline chart by its zero-based statechart-spawn order within its owner.
 Restarting a chart clears its inspection identities and snapshot cache.
 
-The host's `statechart_trace` callback includes the originating `actor` for
-Worker-backed charts. The main-thread singleton may omit it. Existing trace
+When inspection is requested, the host's `statechart_trace` callback also includes
+the originating `actor` for Worker-backed charts. The main-thread singleton may omit it. Existing trace
 events remain available; consumers should ignore event kinds they do not use.
 `trace(false)` disables these observations. Ordinary failures or exceptions in
 an installed trace hook are ignored; reserved interpreter control signals retain

@@ -17,6 +17,27 @@ HTTP admission settings are unavailable in these execution hosts. See the
 [runtime reference](docs/runtime.md#runtime-capabilities) for the distinction
 between goal policy, browser confinement and remote-node policy.
 
+## Application independence and compatibility
+
+This is a general-purpose Web Prolog runtime. It has no dependency on SXML
+Studio, its UI, document metadata, examples or storage. The Trinity demonstrator,
+SXML Studio and third-party applications are peer consumers. Hosts supply their
+own presentation, source programs, input handling and optional shared database.
+The minimal host under `web/vendor/swi-wasm-minimal.html` demonstrates the public
+session API without either application.
+
+Existing Trinity behavior is a compatibility requirement. CI runs the actual
+pinned demonstrator adapters and presenter tests against the packaged runtime;
+`dependencies/trinity-host.json` identifies that test-only input. A release must
+pass both the standalone runtime suite and this consumer check. Updating that
+fixture does not update or deploy the demonstrator's own runtime pin.
+
+Application-specific controls and formatting stay in consumers. Additional
+inspection is generic and explicitly opt-in; hosts that do not request it do
+not collect datamodel snapshots or receive extra inspection events. Fixes belong
+here only when they preserve the shared language/runtime contract and have
+application-independent tests.
+
 ## Build and test
 
 ```sh
@@ -33,6 +54,16 @@ unit/spawn and execution-inspection cases. Pass `--native-root /exact/swi-prolog
 `--swipl` to include upstream equivalence and native serialization integration.
 Without those inputs, that external integration is explicitly not selected.
 
+For the optional demonstrator consumer check, supply its clean checkout at the
+revision in `dependencies/trinity-host.json`:
+
+```sh
+node /fresh/package/tests/wasm/swi_wasm_host_compatibility.cjs /path/to/trinity-demonstrator
+```
+
+This runs the actual presenter adapters against the packaged engine, not against
+the demonstrator's separately pinned runtime. It does not change that checkout.
+
 Builds require a clean source checkout. `--allow-dirty` creates a clearly marked
 development package that consumers must not pin as a release. `--archive FILE`
 writes a deterministic tar.gz; `--verify DIRECTORY` verifies an existing package.
@@ -44,10 +75,11 @@ exercise a prefixed deployment. No Prolog server is required for browser executi
 
 ## Host API
 
-Statechart tracing includes execution inspection for graphical consumers:
-guard results, source transition IDs, live datamodel clauses, originating actors
-and macrostep boundaries. These hooks are maintained here; consumers can vendor
-an unchanged, checksummed package. See [execution inspection](docs/runtime.md#execution-inspection).
+Additional execution inspection is **disabled by default**. Graphical hosts can
+opt in with `SwiWasmNode.create({statechartInspection: true, ...})` for guard
+results, source transition IDs, live datamodel clauses, originating actors and
+macrostep boundaries. Ordinary tracing retains its existing events and callback
+fields. See [execution inspection](docs/runtime.md#execution-inspection).
 
 Load `web/swi_wasm_actor_worker.js` for the shared client-context promise registry, then
 `web/vendor/swi-wasm-node.js`. The latter exports `SwiWasmNode` (also CommonJS).

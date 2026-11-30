@@ -10,7 +10,9 @@
     emit_trace/1,
     set_trace_hook/1,
     clear_trace_hook/0,
-    set_trace_enabled/1
+    set_trace_enabled/1,
+    set_inspection_enabled/1,
+    emit_inspection/1
 ]).
 
 /** <module> Statechart Interpreter Facade (SWI-WASM port)
@@ -114,6 +116,7 @@ rethrow_reserved(Error) :-
         num/1,
         last_halt_reason/1,
         trace_disabled/0,
+        inspection_enabled/0,
         % Indicators of predicates a <datamodel> asserted, so clean/0 can
         % abolish them and not leak one chart's data/rules into the next.
         datamodel_predicate/1,
@@ -442,6 +445,24 @@ set_trace_enabled(Value) :-
     throw(error(domain_error(boolean, Value),
                 context(statechart_wasm:set_trace_enabled/1,
                         'trace must be true or false'))).
+
+
+
+%!  set_inspection_enabled(+Boolean) is det.
+%
+%   Extra execution inspection is opt-in, independently of ordinary tracing.
+%   Hosts that do not enable it retain the original trace stream and do not
+%   enumerate datamodel clauses. This setting survives chart restarts.
+set_inspection_enabled(true) :-
+    !, retractall(inspection_enabled), assertz(inspection_enabled),
+    retractall(datamodel_snapshot_cache(_)).
+set_inspection_enabled(false) :-
+    !, retractall(inspection_enabled), retractall(datamodel_snapshot_cache(_)).
+set_inspection_enabled(Value) :-
+    throw(error(domain_error(boolean, Value), context(statechart_wasm:set_inspection_enabled/1, 'inspection must be true or false'))).
+
+emit_inspection(Event) :-
+    (inspection_enabled -> emit_trace(Event) ; true).
 
 
 %!  emit_trace(+Event) is det.

@@ -1216,6 +1216,7 @@
                   statechartDocumentBase: String(documentBase || ""),
                   statechartSupportSource: String(supportSourceText || ""),
                   statechartTrace: traceEnabled !== false,
+                  statechartInspection: self.swiWasmStatechartInspection === true,
                   ioTarget: inheritedIoTarget,
                   parentPid: parent,
                   linked: linked !== false
@@ -4821,6 +4822,7 @@
               if (!consultOk) {
                 throw new Error("use_module('/wasm/statechart_wasm.pl') failed");
               }
+              Prolog.query("statechart_wasm:set_inspection_enabled(" + (self.swiWasmStatechartInspection === true ? "true" : "false") + ")").once();
               // Expose a JS-side trace receiver so the in-browser
               // Prolog can stream statechart events back to the Vue
               // app via library(wasm)'s :=/2.
@@ -4951,6 +4953,7 @@
 
   function createState() { return {
             swiWasmAssets: null,
+            swiWasmStatechartInspection: false,
             swiWasm2ShellPid: "",
             swiWasm2ShellReady: false,
             swiWasm2QueryPending: false,
@@ -5429,6 +5432,8 @@
     var mode = options.mode === undefined ? 'worker' : options.mode;
     if (mode !== 'worker' && mode !== 'main')
       throw new Error('mode must be worker or main');
+    if (options.statechartInspection !== undefined && typeof options.statechartInspection !== 'boolean')
+      throw new Error('statechartInspection must be boolean');
     var node = Object.assign(createState(), methods);
     var disposed = false,
       opening = null,
@@ -5449,6 +5454,7 @@
           ? null
           : asset(options.sharedDatabaseUrl || '/wasm/shared_db.pl'),
     };
+    node.swiWasmStatechartInspection = options.statechartInspection === true;
     node.isSwiWasm2Mode = mode === 'worker';
     function emit(type, data) {
       if (!disposed && options.onEvent)
@@ -5480,7 +5486,9 @@
       if (type === 'shell_error' || type === 'error') settle(null, new Error(data.error));
     };
     node.handleSwiWasmTrace = function (text, actor) {
-      emit('statechart_trace', { data: text, actor: actor });
+      var trace = { data: text };
+      if (node.swiWasmStatechartInspection && actor !== undefined) trace.actor = actor;
+      emit('statechart_trace', trace);
     };
     node.swiWasmStatechartOwnsActorTraffic = function () {
       return false;

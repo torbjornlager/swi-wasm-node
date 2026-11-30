@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/torbjornlager/trinity-demonstrator.git",
+  "revision": "cac083a5b5bfb8063fbc1948c2913020ce03b4e3",
+  "purpose": "Test-only consumer compatibility fixture; never a runtime dependency",
+  "scenarios": [
+    "compatibility_supervisor_shutdown",
+    "remote_synchronous_main",
+    "compatibility_supervisor_request_wait",
+    "compatibility_query_exception_display",
+    "statechart_monitors_main",
+    "compatibility_worker_scopes",
+    "worker_scope_ui_hard_abort"
+  ]
+}

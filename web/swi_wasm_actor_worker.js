@@ -2752,6 +2752,7 @@ function createSwiWasmPromiseStore(options) {
         "statechart_actor_start :-",
         "    read_file_to_string('/statechart.xml', XML, []),",
         "    statechart_wasm:set_trace_enabled(" + (message.statechartTrace === false ? "false" : "true") + "),",
+        "    statechart_wasm:set_inspection_enabled(" + (message.statechartInspection === true ? "true" : "false") + "),",
         "    statechart_wasm:statechart_start(text(XML), " + JSON.stringify(String(message.statechartSupportSource || "")) + ").",
         "statechart_actor_loop :- statechart_actor_wait.",
         "statechart_actor_wait :-",

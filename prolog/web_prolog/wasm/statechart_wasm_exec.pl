@@ -75,6 +75,8 @@ original native algorithm hash; source indices never affect deduplication.
 ]).
 
 
+inspection_emit(Event) :- statechart_wasm:emit_inspection(Event).
+
 %!  start_parsed(?Root) is det.
 %
 %   Install the initial configuration for the already-parsed model and
@@ -99,7 +101,7 @@ start_parsed(Root) :-
     enter_states([t(dummy, [Initial], [], none)]),
     run_to_quiescence,
     statechart_wasm_runtime:emit_datamodel_snapshot,
-    trace_emit(macrostep_complete).
+    inspection_emit(macrostep_complete).
 
 
 %!  send_event(+Event) is det.
@@ -122,7 +124,7 @@ send_event(Event) :-
         ),
         run_to_quiescence,
         statechart_wasm_runtime:emit_datamodel_snapshot,
-        trace_emit(macrostep_complete)
+        inspection_emit(macrostep_complete)
     ).
 
 trace_external_event(Event) :-
@@ -308,8 +310,8 @@ select_transition(Event, State, t(Ancestor, Targets, Actions, Index)) :-
 
 evaluate_traced_condition(Source, Index, Condition) :-
     ( evaluate_condition(Condition)
-    -> trace_emit(guard_result(Source, Index, true))
-    ;  trace_emit(guard_result(Source, Index, false)), fail
+    -> inspection_emit(guard_result(Source, Index, true))
+    ;  inspection_emit(guard_result(Source, Index, false)), fail
     ).
 
 trace_transition(t(State, Targets, _, Index)) :-
@@ -317,7 +319,7 @@ trace_transition(t(State, Targets, _, Index)) :-
     transition_exit_set(t(State, Targets, [], Index), Configuration, ExitSet),
     compute_entry_set([t(State, Targets, [], Index)], EntrySet),
     trace_emit(transition(State, Targets, ExitSet, EntrySet)),
-    trace_emit(transition_fired(State, Index)).
+    inspection_emit(transition_fired(State, Index)).
 
 dedup(List, Deduped) :-
     dedup(List, [], Deduped).

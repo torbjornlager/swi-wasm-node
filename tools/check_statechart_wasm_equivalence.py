@@ -56,8 +56,8 @@ def strip_inspection(text: str) -> str:
     """
     text = text.replace('''evaluate_traced_condition(Source, Index, Condition) :-
     ( evaluate_condition(Condition)
-    -> trace_emit(guard_result(Source, Index, true))
-    ;  trace_emit(guard_result(Source, Index, false)), fail
+    -> inspection_emit(guard_result(Source, Index, true))
+    ;  inspection_emit(guard_result(Source, Index, false)), fail
     ).
 ''', '')
     text = text.replace('''transition_identity(t(Source, Targets, Actions, _), t(Source, Targets, Actions)) :- !.
@@ -69,7 +69,7 @@ transition_identity(Value, Value).
     text = re.sub(r"\n    statechart_wasm:transition_debug\((?:Source|Ancestor), Index, Clause\),", '', text)
     text = re.sub(r"evaluate_traced_condition\((?:Source|Ancestor), Index, Condition\)", 'evaluate_condition(Condition)', text)
     text = text.replace('''trace_emit(transition(State, Targets, ExitSet, EntrySet)),
-    trace_emit(transition_fired(State, Index)).''', 'trace_emit(transition(State, Targets, ExitSet, EntrySet)).')
+    inspection_emit(transition_fired(State, Index)).''', 'trace_emit(transition(State, Targets, ExitSet, EntrySet)).')
     text = re.sub(r"\bt\(([^(),\n]+), ([^(),\n]+), ([^(),\n]+), (?:Index|_)\)", r"t(\1, \2, \3)", text)
     text = text.replace('''dedup([H|Rest], Seen, Deduped) :-
     transition_identity(H, Key),

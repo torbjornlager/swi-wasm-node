@@ -7,8 +7,9 @@ setup_trace :-
     statechart_wasm_runtime:clean,
     retractall(captured(_)),
     statechart_wasm:set_trace_enabled(true),
+    statechart_wasm:set_inspection_enabled(true),
     statechart_wasm:set_trace_hook(plunit_inspection_runtime:record).
-cleanup_trace :- statechart_wasm:clear_trace_hook, statechart_wasm_runtime:clean.
+cleanup_trace :- statechart_wasm:clear_trace_hook, statechart_wasm:set_inspection_enabled(false), statechart_wasm_runtime:clean.
 
 test(exact_guarded_handler_and_one_evaluation, [setup(setup_trace), cleanup(cleanup_trace)]) :-
     XML = '<statechart version="0.2" initial="a"><datamodel>:- dynamic checks/1. checks(0). check :- retract(checks(N)), M is N+1, assertz(checks(M)).</datamodel><state id="a"><go on="next" if="fail" to="b"/><go on="next" if="check" to="b"/><go on="next" to="b"/></state><state id="b"/></statechart>',
@@ -60,6 +61,14 @@ test(indices_do_not_change_deduplication) :-
     statechart_wasm_exec:dedup([t(s, [f], [true], 0), t(s, [f], [true], 1)], Result),
     assertion(Result == [t(s, [f], [true], 0)]).
 
+test(ordinary_trace_is_unchanged_without_inspection, [setup(setup_trace), cleanup(cleanup_trace)]) :-
+    statechart_wasm:set_inspection_enabled(false),
+    XML = '<statechart version="0.2" initial="s"><datamodel>value(1).</datamodel><state id="s"><go on="next" if="value(1)" to="f"/></state><final id="f"/></statechart>',
+    statechart_start(text(XML)), statechart_send(next),
+    findall(Event, captured(Event), Events),
+    assertion(Events == [configuration([s]), external_event(next),
+                         transition(s, [f], [s], [f]), microstep([s], [f]), configuration([f])]).
+
 fail_hook(_) :- fail.
 throw_hook(_) :- throw(observer_failed).
 
@@ -82,8 +91,9 @@ setup_trace :-
     statechart_wasm_runtime:clean,
     retractall(captured(_)),
     statechart_wasm:set_trace_enabled(true),
+    statechart_wasm:set_inspection_enabled(true),
     statechart_wasm:set_trace_hook(plunit_inspection_datamodel:record).
-cleanup_trace :- statechart_wasm:clear_trace_hook, statechart_wasm_runtime:clean.
+cleanup_trace :- statechart_wasm:clear_trace_hook, statechart_wasm:set_inspection_enabled(false), statechart_wasm_runtime:clean.
 
 test(owners_and_no_rule_execution, [setup(setup_trace), cleanup(cleanup_trace)]) :-
     XML = '<statechart version="0.2" initial="a"><datamodel>value(root). danger :- throw(rule_was_called).</datamodel><state id="a"><datamodel>other(child).</datamodel></state></statechart>',

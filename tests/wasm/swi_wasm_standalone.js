@@ -50,7 +50,7 @@ function create(extra={}) {
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
   const events=[];
-  const node=create({onEvent:e=>events.push(e),onInput:()=> 'hello.'});
+  const node=create({statechartInspection:true,onEvent:e=>events.push(e),onInput:()=> 'hello.'});
   const other=create();
   assert.notEqual(node.swiWasmActorWorkers,other.swiWasmActorWorkers);
   other.dispose();
@@ -127,6 +127,19 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
     assert.equal((await parallelNode.query('true')).type,'success');
     assert.ok(!JSON.stringify(parallelEvents).includes('Singleton variables'),'bridge loads without singleton warnings');
   } finally {parallelNode.dispose();}
+  const legacyEvents=[],legacyNode=create({onEvent:event=>legacyEvents.push(event)});
+  try {
+    await legacyNode.open();
+    const xml='<statechart version="0.2" initial="s"><datamodel>value(1).</datamodel><state id="s"><go on="next" if="value(1)" to="f"/></state><final id="f"/></statechart>';
+    const result=await legacyNode.query(`statechart_spawn(P,[trace(true),src_text('${xml}')]),self(From),make_ref(Ref),P!'$statechart_step'(From,Ref,next),receive({Ref-statechart_step_complete->true},[timeout(5),on_timeout(fail)])`);
+    assert.equal(result.type,'success',JSON.stringify(result));
+    assert.ok(legacyEvents.filter(e=>e.type==='statechart_trace').every(e=>!Object.hasOwn(e,'actor')),'Default trace callback envelopes retain their original fields');
+    // Frozen ordinary trace from the demonstrator's existing 0.1.0 runtime.
+    assert.deepEqual(legacyEvents.filter(e=>e.type==='statechart_trace').map(e=>e.data),[
+      'configuration([s])','external_event(next)','transition(s,[f],[s],[f])',
+      'microstep([s],[f])','configuration([f])'
+    ],'A host that does not request inspection keeps the original trace stream');
+  } finally {legacyNode.dispose();}
   const withDatabase=create({sharedDatabaseUrl:'http://runtime.invalid/host/shared.pl'});
   try {
     await withDatabase.open();
