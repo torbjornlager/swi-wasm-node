@@ -92,6 +92,7 @@ rethrow_reserved(Error) :-
         final/2,
         initial/1,
         transition/5,
+        transition_debug/3,
         after_transition/6,
         defer/3,
         onexit/2,
@@ -115,7 +116,10 @@ rethrow_reserved(Error) :-
         trace_disabled/0,
         % Indicators of predicates a <datamodel> asserted, so clean/0 can
         % abolish them and not leak one chart's data/rules into the next.
-        datamodel_predicate/1.
+        datamodel_predicate/1,
+        datamodel_owner/2,
+        datamodel_block/1,
+        datamodel_snapshot_cache/1.
 
 % Trace hook (a callable; called with one argument: the event).
 :- dynamic trace_hook/1.
@@ -414,8 +418,9 @@ statechart_halt_reason(Reason) :-
 %
 %   Install or remove a hook that receives every trace event the
 %   interpreter emits (transitions, microsteps, configuration
-%   updates, external/internal events, unmatched events,
-%   `script` executions, `log` messages).  Goal is called as
+%   updates, external/internal events, unmatched events, guard results, source
+%   transition indices, datamodel snapshots, invocation identities and macrostep
+%   boundaries, `script` executions and `log` messages). Goal is called as
 %   `call(Goal, Event)`.  Errors/failures in the hook are
 %   swallowed.
 
@@ -448,7 +453,7 @@ emit_trace(Event) :-
     \+ trace_disabled,
     !,
     (   trace_hook(Goal)
-    ->  catch(call(Goal, Event), Error,
+    ->  catch((call(Goal, Event) -> true ; true), Error,
               (rethrow_reserved(Error), true))
     ;   true
     ).

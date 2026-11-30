@@ -4,8 +4,8 @@
 The desktop and SWI-WASM executors intentionally have different drivers and
 runtime integrations.  From select_transitions/2 onward they share the
 transition-selection and entry/exit algorithm.  This check removes only the
-documented host-specific differences (debug output and desktop invoked-actor
-shutdown) before comparing that shared region byte-for-byte.
+documented host-specific differences (debug output, observational source indices
+and desktop invoked-actor shutdown) before comparing that region byte-for-byte.
 """
 
 from pathlib import Path
@@ -47,7 +47,41 @@ def runtime_shared_region(path: Path) -> str:
     return marker + region
 
 
+def strip_inspection(text: str) -> str:
+    """Reverse only the documented observation wrappers, never algorithm clauses.
+
+    Exact helper bodies are intentional: changing guard evaluation or transition
+    identity must fail equivalence rather than disappear with the trace code.
+    The fourth transition field carries a source index, not execution state.
+    """
+    text = text.replace('''evaluate_traced_condition(Source, Index, Condition) :-
+    ( evaluate_condition(Condition)
+    -> trace_emit(guard_result(Source, Index, true))
+    ;  trace_emit(guard_result(Source, Index, false)), fail
+    ).
+''', '')
+    text = text.replace('''transition_identity(t(Source, Targets, Actions, _), t(Source, Targets, Actions)) :- !.
+transition_identity(Value, Value).
+''', '')
+    text = re.sub(r"clause\((statechart_wasm:(?:after_transition|transition)\([^\n]+\)), true, Clause\),", r"\1,", text)
+    text = text.replace('statechart_wasm:after_transition(Source, Key, _Delay, Condition, Targets, Actions),',
+                        'statechart_wasm:after_transition(Source, Key, _Delay,\n                                      Condition, Targets, Actions),')
+    text = re.sub(r"\n    statechart_wasm:transition_debug\((?:Source|Ancestor), Index, Clause\),", '', text)
+    text = re.sub(r"evaluate_traced_condition\((?:Source|Ancestor), Index, Condition\)", 'evaluate_condition(Condition)', text)
+    text = text.replace('''trace_emit(transition(State, Targets, ExitSet, EntrySet)),
+    trace_emit(transition_fired(State, Index)).''', 'trace_emit(transition(State, Targets, ExitSet, EntrySet)).')
+    text = re.sub(r"\bt\(([^(),\n]+), ([^(),\n]+), ([^(),\n]+), (?:Index|_)\)", r"t(\1, \2, \3)", text)
+    text = text.replace('''dedup([H|Rest], Seen, Deduped) :-
+    transition_identity(H, Key),
+    (   memberchk(Key, Seen)''', '''dedup([H|Rest], Seen, Deduped) :-
+    (   memberchk(H, Seen)''')
+    text = text.replace('dedup(Rest, [Key|Seen], Tail)', 'dedup(Rest, [H|Seen], Tail)')
+    return text
+
+
 def normalise(text: str, desktop: bool) -> str:
+    if not desktop:
+        text = strip_inspection(text)
     text = text.replace("statechart_wasm:rethrow_reserved", "control_guard:rethrow_reserved")
     text = text.replace("statechart_wasm_exec", "statechart_exec")
     text = text.replace("statechart_wasm", "statechart_actor")

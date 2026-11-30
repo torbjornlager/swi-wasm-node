@@ -189,9 +189,11 @@ model_generate_node(onentry, _Attrs, Children, Parent, _ID) :-
 model_generate_node(onexit, _Attrs, Children, Parent, _ID) :-
     children_to_actions(Children, Actions, []),
     model_assert(onexit(Parent, Actions)).
-model_generate_node(datamodel, _Attrs, Children, _Parent, _ID) :-
+model_generate_node(datamodel, _Attrs, Children, Parent, _ID) :-
     (   children_text(Children, Text)
-    ->  load_datamodel(Text)
+    ->  assertz(statechart_wasm:datamodel_block(Parent)),
+        setup_call_cleanup(asserta(current_datamodel_owner(Parent), Ref),
+                           load_datamodel(Text), erase(Ref))
     ;   true
     ).
 
@@ -255,10 +257,18 @@ after_delay(Value, _Delay) :-
                         'the after attribute is a delay in seconds'))).
 
 assert_transition(event(Event), Parent, Cond, Targets, Actions) :-
-    model_assert(transition(Parent, Event, Cond, Targets, Actions)).
+    assert_debug_transition(Parent, transition(Parent, Event, Cond, Targets, Actions)).
 assert_transition(after(Key, Delay), Parent, Cond, Targets, Actions) :-
-    model_assert(after_transition(Parent, Key, Delay, Cond, Targets, Actions)).
+    assert_debug_transition(Parent, after_transition(Parent, Key, Delay, Cond, Targets, Actions)).
 
+
+% Map the actual compiled clause to its zero-based <go> order, across event
+% and delayed handlers. No extra guard evaluation is needed for inspection.
+assert_debug_transition(Parent, Fact) :-
+    findall(I, statechart_wasm:transition_debug(Parent, I, _), Existing),
+    length(Existing, Index),
+    assertz(statechart_wasm:Fact, Ref),
+    model_assert(transition_debug(Parent, Index, Ref)).
 
 children_to_actions([], [], _Bindings).
 children_to_actions([Child|Children], [Action|Actions], Bindings) :-
@@ -531,6 +541,8 @@ children_text(Children, Text) :-
 %   `statechart_wasm` module so that <onentry>/<onexit> scripts can
 %   refer to them.  Uses open_string/2 (portable) instead of memfiles.
 
+:- dynamic current_datamodel_owner/1.
+
 load_datamodel(Text) :-
     datamodel_dynamic_snapshot(Before),
     setup_call_cleanup(
@@ -588,6 +600,11 @@ assert_local(Fact) :-
 %   clean/0 can abolish it on the next chart and the two charts stay
 %   isolated.  Deduplicated.
 track_datamodel_predicate(F/N) :-
+    (   current_datamodel_owner(Owner),
+        \+ statechart_wasm:datamodel_owner(F/N, Owner)
+    ->  assertz(statechart_wasm:datamodel_owner(F/N, Owner))
+    ;   true
+    ),
     (   statechart_wasm:datamodel_predicate(F/N)
     ->  true
     ;   assertz(statechart_wasm:datamodel_predicate(F/N))

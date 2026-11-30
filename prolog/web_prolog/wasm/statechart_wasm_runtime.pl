@@ -80,10 +80,14 @@ clean :-
     %  and rules do not leak into the next chart.
     forall(retract(statechart_wasm:datamodel_predicate(F/N)),
            catch(abolish(statechart_wasm:F/N), _, true)),
+    retractall(statechart_wasm:datamodel_owner(_, _)),
+    retractall(statechart_wasm:datamodel_block(_)),
+    retractall(statechart_wasm:datamodel_snapshot_cache(_)),
     retractall(statechart_wasm:state(_, _)),
     retractall(statechart_wasm:to_be_invoked(_, _, _)),
     retractall(statechart_wasm:initial(_)),
     retractall(statechart_wasm:transition(_, _, _, _, _)),
+    retractall(statechart_wasm:transition_debug(_, _, _)),
     retractall(statechart_wasm:after_transition(_, _, _, _, _, _)),
     retractall(statechart_wasm:defer(_, _, _)),
     retractall(statechart_wasm:parallel(_, _)),
@@ -403,10 +407,13 @@ invoke(State) :-
     enqueue_internal_event(spawned(Pid)),
     fail.
 invoke(State) :-
-    statechart_wasm:to_be_invoked(State, statechart, Options),
+    findall(Ref, clause(statechart_wasm:to_be_invoked(State, statechart, _), true, Ref), Refs),
+    nth0(Index, Refs, Ref),
+    clause(statechart_wasm:to_be_invoked(State, statechart, Options), true, Ref),
     current_predicate(swi_wasm_actor_bridge:statechart_spawn/2),
     swi_wasm_actor_bridge:statechart_spawn(Pid, Options),
     emit_trace(invoked(statechart, Pid, State)),
+    emit_trace(chart_invoked(State, Index, Pid)),
     assertz(statechart_wasm:invoked(State, Pid)),
     enqueue_internal_event(spawned(Pid)),
     fail.
@@ -490,6 +497,7 @@ script(Goal) :-
           ; Result = failure),
           Error,
           ( statechart_wasm:rethrow_reserved(Error), Result = exception(Error) )),
+    emit_datamodel_snapshot,
     (   Result == success
     ->  true
     ;   Result == failure
@@ -498,6 +506,50 @@ script(Goal) :-
         enqueue_internal_event(error(Exception)), fail
     ).
 
+
+% Snapshots inspect stored clauses only; rule bodies are never called. Emit
+% complete clauses so consumers can choose their own display/scroll limits.
+emit_datamodel_snapshot :-
+    \+ statechart_wasm:trace_disabled,
+    statechart_wasm:datamodel_block(_), !,
+    catch(datamodel_snapshot, Error,
+          (statechart_wasm:rethrow_reserved(Error), true)).
+emit_datamodel_snapshot.
+
+datamodel_snapshot :-
+    root_state(Root),
+    findall(ID, (statechart_wasm:n(_, ID), ID \== Root), IDs),
+    findall(Owner, statechart_wasm:datamodel_block(Owner), Owners0),
+    sort(Owners0, Owners),
+    findall(data(Key, Facts, false),
+            ( member(Owner, Owners),
+              (Owner == Root -> Key = '#root' ; Key = Owner),
+              findall(Text, datamodel_fact(Owner, Text), Facts)
+            ), Data),
+    (statechart_wasm:datamodel_snapshot_cache(Data) -> true
+    ; retractall(statechart_wasm:datamodel_snapshot_cache(_)),
+      assertz(statechart_wasm:datamodel_snapshot_cache(Data)),
+      emit_trace(datamodel_snapshot(IDs, Data))
+    ).
+
+datamodel_fact(Owner, Text) :-
+    statechart_wasm:datamodel_owner(F/N, Owner),
+    functor(Head, F, N),
+    predicate_property(statechart_wasm:Head, dynamic),
+    clause(statechart_wasm:Head, Body),
+    copy_term(Head-Body, CopyHead-CopyBody), numbervars(CopyHead-CopyBody, 0, _),
+    with_output_to(atom(Text), write_datamodel_clause(CopyHead, CopyBody)).
+
+write_datamodel_clause(Head, Body) :-
+    write_term(Head, [quoted(true), numbervars(true)]),
+    (Body == true -> write('.')
+    ; write(' :-'), nl, write_datamodel_body(Body), write('.')).
+
+write_datamodel_body((First, Rest)) :- !,
+    write('    '), write_term(First, [quoted(true), numbervars(true), priority(999)]),
+    write(','), nl, write_datamodel_body(Rest).
+write_datamodel_body(Goal) :-
+    write('    '), write_term(Goal, [quoted(true), numbervars(true), priority(999)]).
 
 emit_trace(Event) :-
     catch(statechart_wasm:emit_trace(Event), Error,

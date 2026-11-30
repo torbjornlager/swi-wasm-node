@@ -28,8 +28,8 @@ python3 /fresh/package/tools/serve.py --package /fresh/package --prefix /release
 Use the test runner: it supplies a temporary test database and runs real-engine
 mailbox, standalone-host and semantic-contract tests. No demonstrator checkout,
 native Prolog process, or npm installation is needed. Node.js 22+ and Python 3.9+
-are required. Pass `--swipl /verified/swipl` to run the 60 additional Prolog
-statechart unit/spawn cases. Pass `--native-root /exact/swi-prolog-node` and
+are required. Pass `--swipl /verified/swipl` to run the Prolog statechart
+unit/spawn and execution-inspection cases. Pass `--native-root /exact/swi-prolog-node` and
 `--swipl` to include upstream equivalence and native serialization integration.
 Without those inputs, that external integration is explicitly not selected.
 
@@ -43,6 +43,11 @@ served by an ordinary static server at its root; the supplied server can also
 exercise a prefixed deployment. No Prolog server is required for browser execution.
 
 ## Host API
+
+Statechart tracing includes execution inspection for graphical consumers:
+guard results, source transition IDs, live datamodel clauses, originating actors
+and macrostep boundaries. These hooks are maintained here; consumers can vendor
+an unchanged, checksummed package. See [execution inspection](docs/runtime.md#execution-inspection).
 
 Load `web/swi_wasm_actor_worker.js` for the shared client-context promise registry, then
 `web/vendor/swi-wasm-node.js`. The latter exports `SwiWasmNode` (also CommonJS).

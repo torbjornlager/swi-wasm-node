@@ -38,7 +38,9 @@ def main():
         plans=[('worker-mailbox',[node,'tests/wasm/swi_wasm_actor_worker_smoke.js']),('standalone',[node,'tests/wasm/swi_wasm_standalone.js']),('semantic-contracts',[node,'tests/wasm/swi_wasm_contracts.js'])]
         if not a.javascript_only:
             plans.insert(0,('schema-equivalence',[sys.executable,'tools/check_statechart_wasm_equivalence.py','--wasm-dir',str(root/'web/wasm')]+(['--native-root',str(a.native_root.resolve())] if a.native_root else [])))
-            if a.swipl:plans.insert(0,('statechart-unit',[a.swipl,'-f','none','-q','-p','browser_prolog='+str(wasm),'-s','tests/test_statechart_wasm.pl','-g','swi_wasm_statechart_tests:run','-t','halt']))
+            if a.swipl:
+                plans.insert(0,('statechart-unit',[a.swipl,'-f','none','-q','-p','browser_prolog='+str(wasm),'-s','tests/test_statechart_wasm.pl','-g','swi_wasm_statechart_tests:run','-t','halt']))
+                plans.insert(1,('statechart-inspection',[a.swipl,'-f','none','-q','-p','browser_prolog='+str(wasm),'-s','tests/test_statechart_inspection.pl','-g','run_tests','-t','halt']))
         for label,command in plans:
             rows.append(run(label,command,env,root,a.report))
             (a.report/'results.json').write_text(json.dumps(dict(source=manifest['source'],native_integration=bool(a.native_root),host_integration=bool(env.get('SWI_WASM_TEST_HOST')),runs=rows),indent=2)+'\n')

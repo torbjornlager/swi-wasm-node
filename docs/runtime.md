@@ -254,6 +254,38 @@ cleanup cannot release a replacement collector or another actor's claim.
 
 ## Statecharts and transport
 
+### Execution inspection
+
+With tracing enabled, the interpreter reports `guard_result(State, Index, Result)`
+and `transition_fired(State, Index)`. Indices are zero-based `<go>` order within
+the source state, including eventless and delayed transitions. Guards run once;
+inspection records their existing result. Source indices are excluded from
+transition deduplication, so observation cannot enable duplicate execution.
+
+`datamodel_snapshot(StateIDs, Data)` contains `data(Owner, Clauses, false)` entries,
+using `'#root'` for the root owner. Clauses are complete formatted text, including
+rules; collecting them inspects stored clauses without evaluating rule bodies.
+Unchanged snapshots are suppressed. `macrostep_complete` marks quiescence after
+initialization or an external event. `chart_invoked(State, Index, Pid)` identifies
+a spawned inline chart by its zero-based statechart-spawn order within its owner.
+Restarting a chart clears its inspection identities and snapshot cache.
+
+The host's `statechart_trace` callback includes the originating `actor` for
+Worker-backed charts. The main-thread singleton may omit it. Existing trace
+events remain available; consumers should ignore event kinds they do not use.
+`trace(false)` disables these observations. Ordinary failures or exceptions in
+an installed trace hook are ignored; reserved interpreter control signals retain
+their existing behavior.
+
+Worker-backed charts also accept the reserved local control message
+`'$statechart_step'(From, Ref, Event)`, replying to `From` with
+`Ref-statechart_step_complete` after processing `Event` to quiescence. This is
+independent of trace delivery and also works with `trace(false)` or an event that
+completes the chart. `Ref` must be fresh; the caller owns its receive timeout.
+Ordinary events continue to use `Pid ! Event` without acknowledgements. This
+Worker control protocol does not add a message to the SXML document or replace
+the native node's transport contract.
+
 The compatibility main engine hosts its first chart directly, using the fixed
 `statechart` pid, and sends subsequent local charts to Workers. Its dispatch
 branches keep local, nested and remote entry points separate so nested creation
