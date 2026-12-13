@@ -2402,17 +2402,22 @@
                 // Cleanup may have withdrawn it while the connection was opening,
                 // or the actor's end answered it (noteSwiWasmRemoteActorEnd).
                 if (this.swiWasmActorMonitors.indexOf(pendingMonitor) < 0) return !!pendingMonitor.answered;
+                // The spawn's own monitor (monitor(true); its reference is the
+                // pid) asks the node for nothing: the node monitors every actor
+                // spawned over the connection and reports its end, with the
+                // reason, as a down that noteSwiWasmRemoteActorEnd delivers.
+                // So the monitor is in place however soon the actor ends.
+                var spawnMonitor = localizeSwiWasmPid(ref) === pid;
                 // An actor this connection saw end gets no down from the node.
-                // As for a local actor, the spawn's own monitor (its reference
-                // is the pid) observes the recorded reason; any other monitor
-                // of an ended actor observes no_process.
+                // As for a local actor, the spawn's own monitor observes the
+                // recorded reason; any other monitor of it observes no_process.
                 if (entry.endedActors && entry.endedActors.has(String(remote.pid))) {
                   this.swiWasmActorMonitors = this.swiWasmActorMonitors.filter(function(item) { return item !== pendingMonitor; });
                   this.deliverSwiWasmActorDown(watcher, ref, pid,
-                    ref === pid ? entry.endedActors.get(String(remote.pid)) : "no_process");
+                    spawnMonitor ? entry.endedActors.get(String(remote.pid)) : "no_process");
                   return true;
                 }
-                entry.socket.send(JSON.stringify({ command: "monitor", pid: remote.pid, ref: ref }));
+                if (!spawnMonitor) entry.socket.send(JSON.stringify({ command: "monitor", pid: remote.pid, ref: ref }));
                 return true;
               }.bind(this));
             }

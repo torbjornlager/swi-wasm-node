@@ -873,11 +873,13 @@ async function remoteSpawnMonitorContract(run,host,check,main=false) {
   const errors=[];const log=host.log;host.log=function(level,...rest){if(level==="error")errors.push(rest[0]);return log?log.call(this,level,...rest):undefined;};
   try {
     const quick="spawn(true,P,[node('"+node+"'),monitor(true)]),receive({down(P,P,true)->true},[timeout(2),on_timeout(fail)])";
+    const monitorCommands=()=>state.commands.filter(m=>m.command==="monitor").length,commandsBefore=monitorCommands();
     check(await run(quick),"an actor that ends at once still reports its down to monitor(true)");
     state.earlyDown=true;
     check(await run(quick),"a down that arrives before spawned is reported to monitor(true)");
     state.earlyDown=false;
-    check(await run("spawn(receive({stop->true}),P,[node('"+node+"'),monitor(true)]),exit(P,kill),receive({down(P,P,kill)->true},[timeout(2),on_timeout(fail)]),receive({down(_,_,_)->fail},[timeout(0.3),on_timeout(true)])"),"a living actor's monitor(true) reports one down, not two");
+    check(await run("spawn(receive({stop->true}),P,[node('"+node+"'),monitor(true)]),exit(P,kill),receive({down(P,P,kill)->true},[timeout(2),on_timeout(fail)]),receive({down(_,_,_)->fail},[timeout(0.3),on_timeout(true)])"),"a living actor's monitor(true) reports one down, not two, with the node's reason");
+    check(monitorCommands()===commandsBefore,"monitor(true) sends the node no monitor command: the node's own down serves it");
     // The Worker harness cannot yet run an explicit remote monitor/2 (it
     // fails there with or without this contract), so only the main host
     // checks a monitor placed after the end.
