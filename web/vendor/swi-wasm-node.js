@@ -1571,6 +1571,8 @@
                   var monitor = self.takeSwiWasmRemoteMonitor(node, message.pid, refText);
                   if (monitor) {
                     self.deliverSwiWasmActorDown(monitor.watcher, monitor.ref, monitor.pid, reasonText);
+                  } else {
+                    self.noteSwiWasmRemoteActorEnd(entry, node, message.pid, reasonText);
                   }
                   return;
                 }
@@ -2345,6 +2347,30 @@
             var entry = this.swiWasmActorWorkers[pid];
             return !!(entry && entry.worker && !entry.done);
           },
+          // A down no monitor of ours asked for is the node's own: it monitors
+          // every actor spawned over this connection, and sends that down after
+          // the downs of the browser's monitors on the actor (actors.pl stop/1),
+          // and refuses a browser monitor once the actor has ended. So a monitor
+          // of ours on the actor that is still waiting would never be told:
+          // tell it now, and remember the end for a monitor placed later
+          // (monitor(true) monitors after spawned, which can come after the end).
+          noteSwiWasmRemoteActorEnd: function(entry, node, pid, reasonText) {
+            if (pid === undefined || pid === null) return;
+            var id = String(pid);
+            entry.endedActors = entry.endedActors || new Map();
+            entry.endedActors.delete(id);
+            entry.endedActors.set(id, reasonText);
+            if (entry.endedActors.size > 4096) entry.endedActors.delete(entry.endedActors.keys().next().value);
+            var waiting = this.swiWasmActorMonitors.filter(function(item) {
+              var remote = this.parseSwiWasmRemoteToplevelPid(item.pid) || this.parseSwiWasmRemoteActorPid(item.pid);
+              return remote && remote.node === node && String(remote.pid) === id;
+            }.bind(this));
+            this.swiWasmActorMonitors = this.swiWasmActorMonitors.filter(function(item) { return waiting.indexOf(item) < 0; });
+            waiting.forEach(function(item) {
+              item.answered = true;
+              this.deliverSwiWasmActorDown(item.watcher, item.ref, item.pid, reasonText);
+            }.bind(this));
+          },
           takeSwiWasmRemoteMonitor: function(node, pid, refText) {
             var normalizedRef = String(refText || "").replace(/'/g, "");
             var monitor = this.swiWasmActorMonitors.filter(function(item) {
@@ -2373,8 +2399,19 @@
               var pendingMonitor = { watcher: watcher, pid: pid, ref: ref };
               this.swiWasmActorMonitors.push(pendingMonitor);
               return this.ensureSwiWasmRemoteActorConnection(remote.node).then(function(entry) {
-                // Cleanup may have withdrawn it while the connection was opening.
-                if (this.swiWasmActorMonitors.indexOf(pendingMonitor) < 0) return false;
+                // Cleanup may have withdrawn it while the connection was opening,
+                // or the actor's end answered it (noteSwiWasmRemoteActorEnd).
+                if (this.swiWasmActorMonitors.indexOf(pendingMonitor) < 0) return !!pendingMonitor.answered;
+                // An actor this connection saw end gets no down from the node.
+                // As for a local actor, the spawn's own monitor (its reference
+                // is the pid) observes the recorded reason; any other monitor
+                // of an ended actor observes no_process.
+                if (entry.endedActors && entry.endedActors.has(String(remote.pid))) {
+                  this.swiWasmActorMonitors = this.swiWasmActorMonitors.filter(function(item) { return item !== pendingMonitor; });
+                  this.deliverSwiWasmActorDown(watcher, ref, pid,
+                    ref === pid ? entry.endedActors.get(String(remote.pid)) : "no_process");
+                  return true;
+                }
                 entry.socket.send(JSON.stringify({ command: "monitor", pid: remote.pid, ref: ref }));
                 return true;
               }.bind(this));

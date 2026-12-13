@@ -106,6 +106,17 @@ receives the normal local mailbox message:
 down(Pid, Ref, Reason)
 ```
 
+The node itself monitors every actor spawned over the connection and sends
+that `down`, with a reference of its own, after the downs of the browser's
+monitors on the actor. It accepts a browser `monitor` command only while the
+actor lives. A monitor command can therefore lose the race with a short-lived
+actor, since `spawn/3`'s monitor is placed once `spawned` arrives. The browser
+treats a `down` that matches none of its monitors as the actor's end: it
+delivers it to any of its monitors on that actor that are still waiting, and
+answers a later monitor of the actor locally, without asking the node. As for
+a local actor, the spawn's own monitor then observes the recorded reason and
+any other monitor observes `no_process`.
+
 Socket closure rejects pending requests and delivers
 `down(Pid, Ref, connection_closed)` for monitors associated with that
 connection. Automatic reconnect, monitor restoration after reconnect, and

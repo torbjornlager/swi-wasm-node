@@ -805,7 +805,7 @@ async function supervisorRestartContract(run,host,check) {
 
 function remoteNamingPeer(host) {
   const originalWS=global.WebSocket;
-  const methods={swiWasmRemoteSpawnOperation:"takeSwiWasmSpawnReply",takeSwiWasmSpawnReply:"invalidateSwiWasmRemoteNames",invalidateSwiWasmRemoteNames:"spawnSwiWasmRemoteActor",spawnSwiWasmRemoteActor:"spawnSwiWasmRemoteToplevel",spawnSwiWasmRemoteToplevel:"callSwiWasmRemoteToplevel",ensureSwiWasmRemoteActorConnection:"acceptSwiWasmRemoteIo",swiWasmRemoteNodeUrl:"loadSwiWasmUriSource",swiWasmRemoteWsUrl:"parseSwiWasmRemoteActorPid",parseSwiWasmRemoteActorPid:"parseSwiWasmRemoteToplevelPid",parseSwiWasmRemoteToplevelPid:"ensureSwiWasmRemoteActorConnection",takeSwiWasmRemoteMonitor:"monitorSwiWasmActor"};
+  const methods={swiWasmRemoteSpawnOperation:"takeSwiWasmSpawnReply",takeSwiWasmSpawnReply:"invalidateSwiWasmRemoteNames",invalidateSwiWasmRemoteNames:"spawnSwiWasmRemoteActor",spawnSwiWasmRemoteActor:"spawnSwiWasmRemoteToplevel",spawnSwiWasmRemoteToplevel:"callSwiWasmRemoteToplevel",ensureSwiWasmRemoteActorConnection:"acceptSwiWasmRemoteIo",swiWasmRemoteNodeUrl:"loadSwiWasmUriSource",swiWasmRemoteWsUrl:"parseSwiWasmRemoteActorPid",parseSwiWasmRemoteActorPid:"parseSwiWasmRemoteToplevelPid",parseSwiWasmRemoteToplevelPid:"ensureSwiWasmRemoteActorConnection",takeSwiWasmRemoteMonitor:"monitorSwiWasmActor",noteSwiWasmRemoteActorEnd:"takeSwiWasmRemoteMonitor"};
   for(const [name,next] of Object.entries(methods))host[name]=workbenchMethod(name,next);
   const oldResolve=host.resolveSwiWasmActorTarget;
   host.resolveSwiWasmActorTarget=text=>oldResolve(String(text).replace(/^@\((\d+),\s*'([^']+)'\)$/,"$1@'$2'"));
@@ -819,6 +819,9 @@ function remoteNamingPeer(host) {
     emit(m){this.onmessage({data:JSON.stringify(m)});}
     send(text){const m=JSON.parse(text);state.commands.push(m);
       if(m.command==="transport_hello")return setImmediate(()=>this.emit({type:"transport_welcome",protocol:"web_prolog_browser_actor",version:1,io_ack:true,browser_pids:true,answer_terms:state.answerTerms===true}));
+      if(state.native&&m.command==="spawn")return nativeSpawn(this,m);
+      if(state.native&&m.command==="monitor")return nativeMonitor(this,m);
+      if(state.native&&m.command==="exit")return nativeStop(this,String(m.pid),String(m.reason||"true"));
       if(m.command==="spawn"||m.command==="toplevel_spawn") {
         const id=String(++state.next),reply={type:"spawned",pid:id,request_id:m.request_id};state.live.add(id);
         if(state.mode==="omit")delete reply.request_id;
@@ -830,8 +833,57 @@ function remoteNamingPeer(host) {
     }
     close(){this.readyState=3;this.onclose();}
   }
+  // With state.native the peer keeps the native node's monitor bookkeeping
+  // (node_ws.pl, actors.pl stop/1): every actor spawned over the connection
+  // is monitored for it with a node-made reference; a browser monitor is
+  // accepted only while the actor lives, and refused once it has ended; when
+  // an actor stops, the browser monitors' downs are sent first and the
+  // connection's own down last. An actor whose goal is `true` ends at once,
+  // its down after its spawned reply, or before it with state.earlyDown.
+  state.nodeMonitors=[];
+  function nativeStop(socket,id,reason) {
+    if(!state.live.delete(id))return;
+    state.nodeMonitors.filter(w=>w.pid===id).forEach(w=>socket.emit({type:"down",pid:id,ref:w.ref,reason}));
+    state.nodeMonitors=state.nodeMonitors.filter(w=>w.pid!==id);
+    socket.emit({type:"down",pid:id,ref:"9"+id,reason});
+  }
+  function nativeSpawn(socket,m) {
+    const id=String(++state.next),reply={type:"spawned",pid:id,request_id:m.request_id};state.live.add(id);
+    const ends=m.goal==="true";
+    setImmediate(()=>{
+      if(ends&&state.earlyDown)nativeStop(socket,id,"true");
+      socket.emit(reply);
+      if(ends&&!state.earlyDown)nativeStop(socket,id,"true");   // before the browser's monitor can arrive
+    });
+  }
+  function nativeMonitor(socket,m) {
+    const id=String(m.pid);
+    if(state.live.has(id))state.nodeMonitors.push({pid:id,ref:m.ref});
+    else setImmediate(()=>socket.emit({type:"error",pid:id,data:"authorization_error(anonymous,actor("+id+"))"}));
+  }
   global.WebSocket=Socket;
   return {...state,state,restore(){global.WebSocket=originalWS;}};
+}
+
+// monitor(true) on a remote spawn: the down arrives however quickly the actor
+// ends, and once. The peer behaves as the native node does (state.native).
+async function remoteSpawnMonitorContract(run,host,check,main=false) {
+  const peer=remoteNamingPeer(host),state=peer.state,node="http://remote.test";
+  state.native=true;
+  const errors=[];const log=host.log;host.log=function(level,...rest){if(level==="error")errors.push(rest[0]);return log?log.call(this,level,...rest):undefined;};
+  try {
+    const quick="spawn(true,P,[node('"+node+"'),monitor(true)]),receive({down(P,P,true)->true},[timeout(2),on_timeout(fail)])";
+    check(await run(quick),"an actor that ends at once still reports its down to monitor(true)");
+    state.earlyDown=true;
+    check(await run(quick),"a down that arrives before spawned is reported to monitor(true)");
+    state.earlyDown=false;
+    check(await run("spawn(receive({stop->true}),P,[node('"+node+"'),monitor(true)]),exit(P,kill),receive({down(P,P,kill)->true},[timeout(2),on_timeout(fail)]),receive({down(_,_,_)->fail},[timeout(0.3),on_timeout(true)])"),"a living actor's monitor(true) reports one down, not two");
+    // The Worker harness cannot yet run an explicit remote monitor/2 (it
+    // fails there with or without this contract), so only the main host
+    // checks a monitor placed after the end.
+    if(main)check(await run("spawn(true,P,[node('"+node+"')]),receive({never->true},[timeout(0.2),on_timeout(true)]),monitor(P,R),receive({down(P,R,no_process)->true},[timeout(2),on_timeout(fail)])"),"monitor/2 on a remote actor known to have ended reports no_process at once");
+    check(!host.swiWasmActorMonitors.some(m=>String(m.pid).includes("remote.test")),"no remote monitor is left waiting");
+  } finally {host.log=log;peer.restore();}
 }
 function remoteSynchronousPeer(host) {
   const peer=remoteNamingPeer(host),state=peer.state,Socket=global.WebSocket;
@@ -1859,6 +1911,7 @@ const scenarios = {
       await namedCreationContract(run,host,check);
       await remoteNamedCreationContract(run,host,check,host.swiWasmActorWorkers.main?"main":PID);
       await remoteAliasCleanupContract(run,host,check);
+      await remoteSpawnMonitorContract(run,host,check);
     } finally {await host.stop();}
   },
   async compatibility_named_creation(W,check) {
@@ -1882,6 +1935,7 @@ const scenarios = {
       await namedCreationContract(run,host,check,true);
       await remoteNamedCreationContract(run,host,check,"main");
       await remoteAliasCleanupContract(run,host,check);
+      await remoteSpawnMonitorContract(run,host,check,true);
     } finally {await host.stop();}
   },
   async named_creation_reservations(W,check) {
