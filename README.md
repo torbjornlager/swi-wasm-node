@@ -81,6 +81,11 @@ results, source transition IDs, live datamodel clauses, originating actors and
 macrostep boundaries. Ordinary tracing retains its existing events and callback
 fields. See [execution inspection](docs/runtime.md#execution-inspection).
 
+`SwiWasmNode.listenActorEvents(listener)` reports what the page's actors do
+(spawned, sent, undelivered, exit_sent, down, registered, unregistered), in the
+vocabulary of swi-prolog-node's node events, while a listener exists. See
+[actor events](docs/runtime.md#actor-events).
+
 Load `web/swi_wasm_actor_worker.js` for the shared client-context promise registry, then
 `web/vendor/swi-wasm-node.js`. The latter exports `SwiWasmNode` (also CommonJS).
 

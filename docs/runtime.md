@@ -328,6 +328,44 @@ templates, while Worker actor-term calls already retain them. Legacy peers keep
 their display-field limitations. The shared manual defines the observable errors
 for absent/malformed negotiated terms and unsupported synchronous peers.
 
+## Actor events
+
+What the page's actors do, for a host that draws or logs it, in the
+vocabulary of swi-prolog-node's node events (its `web_prolog(Event)`
+broadcasts, emitted by `actors.pl`). As there, the switch is that a listener
+exists: `SwiWasmNode.listenActorEvents(listener)` adds one and returns a
+function that removes it. With no listener, each emission point costs one
+length test and builds nothing. The listeners are the page's, called for every
+node instance on it, synchronously, and an error in one is ignored.
+
+Each event is an object with `type`, the event's arguments by the native
+names, and `time` (`Date.now()`):
+
+| `type` | Fields | Emitted |
+|---|---|---|
+| `spawned` | `parent`, `pid`, `goal`, `options` (`{link}`) | once the actor's Worker is registered, before its goal runs |
+| `sent` | `from`, `to`, `pid`, `message` | for each send the coordinator handles, before delivery |
+| `undelivered` | `from`, `pid`, `message` | after a `sent`, when no live actor has the pid |
+| `exit_sent` | `from`, `to`, `reason` | for `exit/2` to another actor, and for each linked child a stopping actor kills |
+| `down` | `pid`, `reason` | once for each actor that stops, before its watchers are told |
+| `registered` | `name`, `pid` | by `register/2`, and when a spawn's `name` option publishes the name |
+| `unregistered` | `name`, `pid` | by `unregister/1`, and for the names an actor loses when it stops |
+
+Pids are as Prolog sees them: a local actor `Id@localhost` (`main@localhost`
+for the main-thread engine), a remote actor `Id@'URL'`. `from` is `system` for
+the node's own deliveries, such as a monitor's `down/3`; the page's toplevel
+has the parent `none`. `to` is the target as written, local pids qualified;
+`pid` is what it resolves to, or `unknown` for a `Name@Node` address or a name
+not registered. Goals and messages are the runtime's canonical text
+(`:(user,pong)`, `ping(@(1234567890,localhost))`), down reasons as `down/3`
+gives them.
+
+What is not reported: a message that arrives from another node (that node
+reports its sender's send), the node's rollback of a startup, and a send to
+self, which the Worker delivers without the coordinator. Native `received`
+(stage 3 upstream) is not emitted. `tests/wasm/swi_wasm_actor_events.js`
+covers each event with real Workers.
+
 ## Regression coverage
 
 Browser regression drivers and UI checks cover option/child-spec validation,

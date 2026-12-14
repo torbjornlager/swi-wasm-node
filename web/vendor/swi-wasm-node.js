@@ -110,6 +110,38 @@
         return match ? match[1] : text;
       }
 
+      // Actor events: what this page's actors do, in the vocabulary of
+      // swi-prolog-node's node events (its web_prolog(Event) broadcasts):
+      // spawned, sent, undelivered, exit_sent, down, registered and
+      // unregistered. As there, the switch is that a listener exists: with
+      // none, each emission point costs one length test and builds nothing.
+      // The listeners are the page's, for every node instance on it.
+      var actorEventListeners = [];
+      function listenActorEvents(listener) {
+        if (typeof listener !== "function") throw new TypeError("actor event listener must be a function");
+        actorEventListeners.push(listener);
+        var listening = true;
+        return function unlisten() {
+          if (!listening) return;
+          listening = false;
+          var index = actorEventListeners.indexOf(listener);
+          if (index >= 0) actorEventListeners.splice(index, 1);
+        };
+      }
+      function publishActorEvent(event) {
+        event.time = Date.now();
+        actorEventListeners.slice().forEach(function(listener) {
+          // A listener's error is its own: the actor goes on as without it.
+          try { listener(event); } catch (_listenerError) {}
+        });
+      }
+      // A pid as the events give it: a local actor as Id@localhost (main@localhost
+      // for the main engine), a remote one as written (Id@'URL'), and system or
+      // none as they are.
+      function actorEventPid(pidText) {
+        return qualifySwiWasmLocalPid(localizeSwiWasmPid(pidText));
+      }
+
 
       function splitTopLevelArgs(text) {
         var parts = [];
@@ -768,7 +800,7 @@
               return Promise.resolve(self.demonitorSwiWasmActor("statechart", refText));
             };
             window.swiWasmActorExit = function(pidText, reasonText) {
-              return Promise.resolve(self.exitSwiWasmActor(pidText, reasonText));
+              return Promise.resolve(self.exitSwiWasmActor(pidText, reasonText, "main"));
             };
             window.swiWasmActorAbort = function(pidText) {
               return self.abortSwiWasmActor(pidText);
@@ -949,7 +981,11 @@
             var isChart = r.pid === "statechart" && String(owner) === "main";
             var live = isChart ? r.chartLive : this.swiWasmActorPidLive(r.pid);
             if (isChart) this.swiWasmStatechartActive = live;
-            if (live) Object.defineProperty(this.swiWasmActorNames, name, {value:r.pid, configurable:true, writable:true, enumerable:true});
+            if (live) {
+              Object.defineProperty(this.swiWasmActorNames, name, {value:r.pid, configurable:true, writable:true, enumerable:true});
+              // A spawn's name option publishes its name here.
+              if (actorEventListeners.length) publishActorEvent({type: "registered", name: name, pid: actorEventPid(r.pid)});
+            }
             this.finishSwiWasmStartup(owner, token, true);
             delete this.swiWasmNameReservations[name];
             return true;
@@ -1087,6 +1123,14 @@
             });
             entry.readyPromise.catch(function() {});
             this.swiWasmActorWorkers[pid] = entry;
+            if (actorEventListeners.length) {
+              // The page's toplevel has no parent; in the main-thread mode the
+              // main engine spawns what names no parent.
+              publishActorEvent({type: "spawned",
+                parent: entry.parentPid ? actorEventPid(entry.parentPid)
+                  : entry.role === "shell_toplevel" || this.isSwiWasm2Mode ? "none" : "main@localhost",
+                pid: actorEventPid(pid), goal: entry.goal, options: {link: entry.linked}});
+            }
             worker.onmessage = this.handleSwiWasmWorkerActorMessage.bind(this, pid);
             worker.onerror = function(error) {
               var message = error && error.message ? error.message : String(error);
@@ -1875,7 +1919,7 @@
               return;
             }
             if (message.type === "send_delayed") {
-              this.sendSwiWasmActorMessageDelayed(message.to, message.message, message.delay, message.id);
+              this.sendSwiWasmActorMessageDelayed(message.to, message.message, message.delay, message.id, pid);
               return;
             }
             if (message.type === "promise_claim") {
@@ -2110,7 +2154,7 @@
                 result = this.sendSwiWasmActorMessage(message.to, message.message, message.from || pid);
                 break;
               case "send_delayed":
-                result = this.sendSwiWasmActorMessageDelayed(message.to, message.message, message.delay, message.delayId);
+                result = this.sendSwiWasmActorMessageDelayed(message.to, message.message, message.delay, message.delayId, pid);
                 break;
               case "cancel":
                 result = this.cancelSwiWasmActorMessage(message.delayId);
@@ -2134,7 +2178,7 @@
                 result = this.demonitorSwiWasmActorConfirmed(pid, message.ref);
                 break;
               case "exit":
-                result = this.exitSwiWasmActor(message.pid || pid, message.reason || "true");
+                result = this.exitSwiWasmActor(message.pid || pid, message.reason || "true", message.pid ? pid : undefined);
                 break;
               case "abort":
                 result = this.abortSwiWasmActor(message.pid || pid);
@@ -2178,11 +2222,15 @@
             var to = localizeSwiWasmPid(toText);
             var message = String(messageText || "true");
             if (to === "main") {
+              if (actorEventListeners.length) {
+                publishActorEvent({type: "sent", from: actorEventPid(fromPid), to: actorEventPid(toText),
+                  pid: "main@localhost", message: message});
+              }
               this.deliverSwiWasmMainActorMessage(message);
               this.log("transport", fromPid + " -> main: " + message, "swi-wasm", "response");
               return true;
             }
-            return this.sendSwiWasmActorMessage(to, message);
+            return this.sendSwiWasmActorMessage(to, message, undefined, undefined, fromPid);
           },
           resolveSwiWasmActorTarget: function(pidText) {
             var pid = String(pidText || "");
@@ -2213,10 +2261,22 @@
             }.bind(this));
             return "[" + pids.join(",") + "]";
           },
-          sendSwiWasmActorMessage: function(pidText, messageText, fromPid, correlated) {
+          // eventFrom, for the actor events only, is the sender when fromPid is
+          // not given, as for a delayed send; with neither, the node sends
+          // (system), as it does a monitor's down. A message from another node
+          // ("remote") is that node's to report.
+          sendSwiWasmActorMessage: function(pidText, messageText, fromPid, correlated, eventFrom) {
             var self = this;
             var pid = this.resolveSwiWasmActorTarget(pidText);
             var sender = String(fromPid || (this.isSwiWasm2Mode ? this.swiWasm2ShellPid : "main"));
+            var eventSender = null;
+            if (actorEventListeners.length && fromPid !== "remote") {
+              eventSender = actorEventPid(fromPid || eventFrom || "system");
+              publishActorEvent({type: "sent", from: eventSender, to: actorEventPid(pidText),
+                pid: parseSwiWasmQualifiedServiceAddress(pid) || !/^([1-9][0-9]{9}|main|statechart)$/.test(pid) &&
+                  !this.parseSwiWasmRemoteActorPid(pid) ? "unknown" : actorEventPid(pid),
+                message: String(messageText || "true")});
+            }
             if (!this.isSwiWasm2Mode && (pid === "statechart" || String(pidText) === "statechart")) {
               //  A spawned child (worker actor or toplevel) replied to the
               //  running chart.  Inject it as an external statechart event,
@@ -2251,6 +2311,10 @@
             }
             if (!entry || !entry.worker || entry.done) {
               if (/^[1-9][0-9]{9}$/.test(pid)) {
+                if (eventSender) {
+                  publishActorEvent({type: "undelivered", from: eventSender, pid: actorEventPid(pid),
+                    message: String(messageText || "true")});
+                }
                 this.log("transport", "drop message to dead SWI-WASM worker actor " + pid + ".", "swi-wasm");
                 return true;
               }
@@ -2264,7 +2328,7 @@
             this.log("transport", sender + " -> " + pid + ": " + String(messageText || "true"), "swi-wasm", "request");
             return true;
           },
-          sendSwiWasmActorMessageDelayed: function(pidText, messageText, delaySeconds, idText) {
+          sendSwiWasmActorMessageDelayed: function(pidText, messageText, delaySeconds, idText, fromPid) {
             var self = this;
             var id = String(idText || "");
             var delay = Number(delaySeconds);
@@ -2279,7 +2343,7 @@
             }
             this.swiWasmActorDelayedSends[id] = window.setTimeout(function() {
               delete self.swiWasmActorDelayedSends[id];
-              self.sendSwiWasmActorMessage(pidText, messageText);
+              self.sendSwiWasmActorMessage(pidText, messageText, undefined, undefined, fromPid);
             }, delay * 1000);
             return true;
           },
@@ -2315,6 +2379,9 @@
               return false;
             }
             Object.defineProperty(registry, name, {value:pid, configurable:true, writable:true, enumerable:true});
+            if (registry === this.swiWasmActorNames && actorEventListeners.length) {
+              publishActorEvent({type: "registered", name: name, pid: actorEventPid(pid)});
+            }
             return true;
           },
           unregisterSwiWasmActorName: function(kind, nameText) {
@@ -2323,7 +2390,11 @@
             if (!Object.prototype.hasOwnProperty.call(registry, name)) {
               return false;
             }
+            var pid = registry[name];
             delete registry[name];
+            if (registry === this.swiWasmActorNames && actorEventListeners.length) {
+              publishActorEvent({type: "unregistered", name: name, pid: actorEventPid(pid)});
+            }
             return true;
           },
           whereisSwiWasmActorName: function(kind, nameText) {
@@ -2485,8 +2556,12 @@
             // notifications precede this barrier; later ones cannot find the monitor.
             this.sendSwiWasmActorMessage(watcherText, "'$server_monitor_cleaned'(" + refText + ")");
           },
+          // Called once for each local actor that stops, with its reason.
           notifySwiWasmActorMonitors: function(pidText, reasonText) {
             var pid = String(pidText || "");
+            if (actorEventListeners.length) {
+              publishActorEvent({type: "down", pid: actorEventPid(pid), reason: sanitizeDownReasonTerm(reasonText || "true")});
+            }
             var monitors = this.swiWasmActorMonitors.filter(function(monitor) {
               return monitor.pid === pid;
             });
@@ -2509,9 +2584,12 @@
               Object.keys(registry).forEach(function(name) {
                 if (registry[name] === pid) {
                   delete registry[name];
+                  if (registry === this.swiWasmActorNames && actorEventListeners.length) {
+                    publishActorEvent({type: "unregistered", name: name, pid: actorEventPid(pid)});
+                  }
                 }
-              });
-            });
+              }.bind(this));
+            }.bind(this));
           },
           terminateLinkedSwiWasmChildren: function(parentPid) {
             var parent = String(parentPid);
@@ -2527,15 +2605,21 @@
               var child = this.swiWasmActorWorkers[pid];
               if (child && child.worker && !child.done && child.linked &&
                   String(child.parentPid || "") === parent) {
-                this.exitSwiWasmActor(pid, "kill");
+                this.exitSwiWasmActor(pid, "kill", parent);
               }
             }.bind(this));
           },
-          exitSwiWasmActor: function(pidText, reasonText) {
+          // fromPid, for the actor events only, is who sends the exit signal:
+          // an actor to another, or a stopping actor to a linked child. An
+          // actor's own exit, and the node's rollback of a startup, send none.
+          exitSwiWasmActor: function(pidText, reasonText, fromPid) {
             var pid = this.resolveSwiWasmActorTarget(pidText);
             var reason = String(reasonText || "true");
             if (pid === "main") {
               return false;
+            }
+            if (fromPid !== undefined && actorEventListeners.length) {
+              publishActorEvent({type: "exit_sent", from: actorEventPid(fromPid), to: actorEventPid(pid), reason: reason});
             }
             var remoteToplevel = this.parseSwiWasmRemoteToplevelPid(pid);
             var remoteActor = this.parseSwiWasmRemoteActorPid(pid);
@@ -5722,6 +5806,8 @@
     create: create,
     createState: createState,
     methods: methods,
+    // listenActorEvents(listener) -> unlisten(): the page's actor events, while listened to.
+    listenActorEvents: listenActorEvents,
     helpers: {
       splitTopLevelArgs: splitTopLevelArgs,
       unwrapPrologCompound: unwrapPrologCompound,
