@@ -5595,6 +5595,7 @@
       if (!pending) return;
       var current = pending;
       pending = null;
+      if (current.cancelInput) current.cancelInput();
       if (error) current.reject(error);
       else current.resolve(message);
     }
@@ -5632,11 +5633,19 @@
     node.enqueueSwiWasmStatechartEvent = function (text) {
       emit('statechart_event', { data: text });
     };
-    node.requestSwiWasmActorInput = function (prompt) {
+    node.requestSwiWasmActorInput = function (prompt, owner) {
       var response = options.onInput
         ? null
         : new Promise(function (resolve) {
             inputWaiters.push(resolve);
+            // A shell query can end while read/1 is waiting. Retire only
+            // this prompt, leaving independent actor requests in order.
+            if (owner) owner.cancelInput = function () {
+              var index = inputWaiters.indexOf(resolve);
+              if (index < 0) return;
+              inputWaiters.splice(index, 1);
+              resolve(null);
+            };
           });
       emit('prompt', { data: String(prompt) });
       return response || Promise.resolve(options.onInput(String(prompt)));
@@ -5651,7 +5660,10 @@
         return true;
       }
       if (message.type === 'prompt') {
-        node.requestSwiWasmActorInput(message.data || '').then(function (answer) {
+        var owner = pending;
+        node.requestSwiWasmActorInput(message.data || '', owner).then(function (answer) {
+          // A callback may also finish after Abort or a subsequent query.
+          if (owner && owner !== pending) return;
           var entry = node.swiWasmActorWorkers[pid];
           if (!disposed && entry && !entry.done && answer !== null) {
             entry.worker.postMessage({

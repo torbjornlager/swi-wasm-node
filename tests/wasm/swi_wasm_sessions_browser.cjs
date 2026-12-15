@@ -97,6 +97,16 @@ const {chromium} = require('playwright');
         let manual;
         manual=create({onInput:undefined,onEvent:e=>{if(e.type==='prompt')manual.input('manual.')}});
         await manual.open();a=await manual.query('read(X)');require(a.data[0].X==='manual','manual input after dispose/recreate');manual.dispose();
+        let prompts=0;
+        const interactive=create({onInput:undefined,onEvent:e=>{if(e.type==='prompt')prompts++}});
+        await interactive.open();
+        const interrupted=interactive.query('read(X)');while(!prompts)await wait(5);
+        await interactive.abort();require((await interrupted).type==='abort','abort an unanswered prompt');
+        let stale=false;try{interactive.input('stale.')}catch(e){stale=/No pending input/.test(e.message)}
+        require(stale,'abort removes the cancelled input request');
+        const fresh=interactive.query('read(X)');while(prompts<2)await wait(5);
+        interactive.input('fresh.');require((await fresh).data[0].X==='fresh','next read receives its own answer');
+        interactive.dispose();
         if(mode==='main') {
           let finishInput;
           const late=create({onInput:()=>new Promise(r=>{finishInput=r})});await late.open();

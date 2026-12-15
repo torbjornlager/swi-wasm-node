@@ -29,6 +29,8 @@ Disposal rejects pending client work, cancels input and mailbox waits, resets
 actors and timers, closes transports and disposes the promise store. Ownership
 is held until initialization and active queries finish unwinding, so reopening
 cannot race stale bridge installation. Late input completions are ignored.
+In both execution modes, aborting a query waiting at `read/1` cancels its
+pending prompt. The next `input` call answers the next outstanding request.
 Initialization failure also releases ownership. Worker sessions may coexist.
 Legacy direct `initSwiWasmSession` callers must not initialize a separate main
 engine alongside a high-level main session on that page.
