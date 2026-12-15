@@ -424,3 +424,13 @@ reads and failed value matches leave the relation unchanged. The predicate is
 available in ordinary queries, private helpers, copied child programs, nested
 sessions and receive callbacks. The packaged node-setting browser tests check
 these contexts in real Chrome with both execution modes.
+
+### Private source diagnostics
+
+A compiler error reported while consulting private source rejects creation
+even if SWI-Prolog recovered and read later clauses. The first compiler
+exception retains its source context. Failed directives still raise
+`directive_failed/1`. Ordinary warnings, including singleton variables,
+do not reject a load. Shell replacement keeps the previous shell until a
+candidate has started successfully. Clients should report a rejected load
+before asking a query against the new source.

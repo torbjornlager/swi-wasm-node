@@ -467,8 +467,10 @@ async function supervisorRestartPolicyContract(run, spawnCount, check) {
 async function behaviourWarningContract(run, check, incomingSource) {
   const b="swi_wasm_actor_bridge:";
   check(await run("assertz((user:message_hook(M,warning,_) :- assertz(user:observed_warning(M)))),assertz((user:message_hook(M,error,_) :- assertz(user:observed_error(M))))"),"install observer after production warning hooks");
-  async function load(file,text,assertion){
-    const goal="setup_call_cleanup(open('"+file+"',write,S),format(S,'~s',["+text+"]),close(S)),"+b+"load_private_source("+JSON.stringify(file)+"),"+assertion;
+  async function load(file,text,assertion,expected){
+    const loadSource=b+"load_private_source("+JSON.stringify(file)+")";
+    const attempt=expected ? "catch(("+loadSource+",fail),"+expected+",true)" : loadSource;
+    const goal="setup_call_cleanup(open('"+file+"',write,S),format(S,'~s',["+text+"]),close(S)),"+attempt+","+assertion;
     check(await run(goal),file);
   }
   check(await run(b+"wasm_behaviour_source([node('https://example.org')],Remote),"+b+"wasm_behaviour_source(Raw),Remote==Raw"),"remote behavior source remains byte-for-byte unchanged");
@@ -488,7 +490,7 @@ async function behaviourWarningContract(run, check, incomingSource) {
   const marked=JSON.stringify(":- swi_wasm_actor_bridge:behaviour_source_boundary(begin).\n:- print_message(warning,internal_warning_probe).\nbroken( .\n");
   await load("/warning_unterminated.pl",marked,
     "user:observed_warning(internal_warning_probe),user:observed_error(error(syntax_error(_),_)),"+
-    "findall(R,"+b+"behaviour_source_load(R),[]),findall(R,"+b+"behaviour_source_block(R),[])");
+    "findall(R,"+b+"behaviour_source_load(R),[]),findall(R,"+b+"behaviour_source_block(R),[])", "error(syntax_error(_),file(_,3,_,_))");
   await load("/warning_user_override.pl",JSON.stringify("yield(_,_) :- true.\n"),
     "user:observed_warning(ignored_weak_import(user,swi_wasm_actor_bridge:yield/2))");
   await load("/warning_same_api_override.pl",JSON.stringify("server_spawn(_,_,_) :- true.\n"),
@@ -505,6 +507,8 @@ async function directiveFailureContract(run, check) {
   if(!globalThis.swiWasmStartupErrorText)globalThis.swiWasmStartupErrorText=e=>String(e&&e.message||e);
   if(global.self&&!global.self.swiWasmStartupErrorText)global.self.swiWasmStartupErrorText=globalThis.swiWasmStartupErrorText;
   const write=(file,text)=>"setup_call_cleanup(open('"+file+"',write,S),format(S,'~s',["+JSON.stringify(text)+"]),close(S))";
+  check(await run(write("/partial.pl","colour(red).\ncolour(blue.\n")+","+b+"load_private_source_status('/partial.pl',Status),string_concat('"+marker+"',Term,Status),term_string(E,Term),E=error(syntax_error(_),file(_,2,_,_))"),"partial source returns its line 2 compiler error");
+  check(await run(write("/warning.pl","singleton_warning(X).\n")+","+b+"load_private_source_status('/warning.pl',Status),atom_string(ok,Status),\\+ "+b+"source_load_error(_)"),"singleton warnings do not block a later load");
   check(await run(write("/directive_fail.pl",":- fail.\ndirective_after_fail(yes).\n")+",catch(("+b+"load_private_source('/directive_fail.pl'),fail),error(directive_failed(D),_),D==fail)"),"':- fail.' raises directive_failed(fail)");
   check(await run(write("/directive_goal.pl","directive_goal_fact(a).\n:- directive_goal_fact(b).\n")+",catch(("+b+"load_private_source('/directive_goal.pl'),fail),error(directive_failed(D),_),D==directive_goal_fact(b))"),"a failing goal directive is reported unqualified");
   check(await run(write("/directive_two.pl",":- fail.\n:- 1 > 2.\n")+",catch(("+b+"load_private_source('/directive_two.pl'),fail),error(directive_failed(D),_),D==fail)"),"the first failing directive is reported");
@@ -1772,6 +1776,13 @@ const scenarios = {
     global.self.swiWasmBehaviourSource=()=>behaviourSource;
     async function run(goal){let n=0;await engine.prolog.forEach(goal,()=>n++);return n===1;}
     await directiveFailureContract(run,check);
+  },
+  async syntax_failure_worker_startup(W, check) {
+    W.S.onmessage({data:{command:"start",pid:PID,behaviourSource,source:"colour(red).\ncolour(blue.\n",goal:"true"}});
+    check(await until(()=>W.posted.some(m=>m.type==="error"||m.type==="ready"),20000),"partial load finishes");
+    const e=W.posted.find(m=>m.type==="error");
+    check(!!e&&/syntax_error.*file\(.*?,2,/.test(e.error),"the actor reports the source line: "+(e&&e.error));
+    check(!W.posted.some(m=>m.type==="ready"||m.type==="spawned"),"a partial program never starts");
   },
   async directive_failure_worker_startup(W, check) {
     W.S.onmessage({data:{command:"start",pid:PID,behaviourSource,source:"directive_startup_fact(1).\n:- fail.\n",goal:"true"}});
