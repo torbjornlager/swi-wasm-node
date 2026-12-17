@@ -129,7 +129,7 @@
         };
       }
       function publishActorEvent(event) {
-        event.time = Date.now();
+        if (event.time === undefined) event.time = Date.now();
         actorEventListeners.slice().forEach(function(listener) {
           // A listener's error is its own: the actor goes on as without it.
           try { listener(event); } catch (_listenerError) {}
@@ -142,6 +142,61 @@
         return qualifySwiWasmLocalPid(localizeSwiWasmPid(pidText));
       }
 
+
+      // Credentials belong to the shell worker, never to the page origin,
+      // remote socket, actor PID alone, or a Prolog term.
+      var browserTraces = new WeakMap();
+      function browserTrace(runtime, entry, owner) {
+        var shell = runtime.swiWasmActorWorkers[runtime.swiWasm2ShellPid];
+        if (!shell || shell.shellRetired || shell.done || !entry.tracePeer ||
+            !actorEventListeners.length || typeof crypto === 'undefined' || !crypto.getRandomValues) return;
+        var worker = runtime.swiWasmActorWorkers[owner];
+        while (worker && worker !== shell) worker = runtime.swiWasmActorWorkers[worker.parentPid];
+        if (!worker) return;
+        var trace = browserTraces.get(shell);
+        if (!trace) {
+          var bytes = crypto.getRandomValues(new Uint8Array(32));
+          trace = {wire:{root:Number(shell.pid), secret:Array.from(bytes, function(b) {
+            return b.toString(16).padStart(2, '0');
+          }).join('')}};
+          browserTraces.set(shell, trace);
+        }
+        return Object.assign({parent:Number(owner)}, trace.wire);
+      }
+      function closeBrowserTrace(runtime, shell) {
+        var trace = browserTraces.get(shell);
+        if (!trace) return;
+        browserTraces.delete(shell);
+        Object.values(runtime.swiWasmRemoteActorConnections || {}).forEach(function(entry) {
+          if (!entry.tracePeer || entry.socket.readyState !== WebSocket.OPEN) return;
+          try { entry.socket.send(JSON.stringify({command:'browser_trace_close', browser_trace:trace.wire})); }
+          catch (_) {} // Socket teardown also retires the subscription.
+        });
+      }
+      function remoteActorEvent(runtime, entry, node, m) {
+        var shell = runtime.swiWasmActorWorkers[runtime.swiWasm2ShellPid];
+        var trace = browserTraces.get(shell);
+        if (!trace || !entry.tracePeer || m.session !== trace.wire.root || m.to_node !== node ||
+            !/^\d+$/.test(m.from) || !/^\d+$/.test(m.to) || typeof m.text !== 'string' ||
+            !Number.isFinite(m.time)) return;
+        var parent = m.from_node === 'localhost' && m.kind === 'spawn';
+        if (!parent && m.from_node !== node && m.from_node !== entry.tracePeer) return;
+        var from = parent ? actorEventPid(m.from) : m.from + "@'" + m.from_node + "'";
+        var pid = m.to + "@'" + node + "'";
+        // The two nodes can deliver a reply before its request reaches the tab.
+        if (trace.offset === undefined) trace.offset = Date.now()-m.time*1000;
+        var event = {time:m.time*1000+trace.offset, pid:pid};
+        switch (m.kind) {
+          case 'spawn': Object.assign(event, {type:'spawned', parent:from, goal:m.text}); break;
+          case 'send': Object.assign(event, {type:'sent', from:from, message:m.text}); break;
+          case 'exited': Object.assign(event, {type:'down', reason:m.text}); break;
+          case 'exit': Object.assign(event, {type:'exit_sent', from:from, to:pid, reason:m.text}); break;
+          case 'registered': Object.assign(event, {type:'registered', name:m.text}); break;
+          default: return;
+        }
+        trace.last = Math.max(trace.last || 0, event.time);
+        publishActorEvent(event);
+      }
 
       function splitTopLevelArgs(text) {
         var parts = [];
@@ -359,6 +414,7 @@
               this.disposeSwiWasmPromiseRequest(pid);
               try { entry.worker.terminate(); } catch (_error) {}
             }
+            closeBrowserTrace(this, entry);
             delete this.swiWasmActorWorkers[pid];
           },
           retireSwiWasm2Shell: function(pid) {
@@ -368,6 +424,7 @@
               this.cleanupSwiWasm2ShellEntry(pid, entry);
               return;
             }
+            closeBrowserTrace(this, entry);
             entry.shellRetired = true;
             envelope = {
               command: "toplevel_halt",
@@ -1520,6 +1577,10 @@
               socket.onmessage = function(event) {
                 var message;
                 try { message = JSON.parse(event.data); } catch (_) { return; }
+                if (message.type === "browser_actor_event") {
+                  remoteActorEvent(self, entry, node, message);
+                  return;
+                }
                 if (message.type === "transport_welcome") {
                   if (message.protocol !== "web_prolog_browser_actor" || message.version !== 1 || message.io_ack !== true || message.browser_pids !== true) {
                     settleReject(new Error("Remote node does not support browser actor routing and acknowledged terminal I/O: " + node));
@@ -1527,6 +1588,10 @@
                     socket.close();
                     return;
                   }
+                  entry.tracePeer = null;
+                  var pair = self.swiWasmTracePair;
+                  if (pair && pair.includes(node) && pair.includes(message.browser_trace_peer) &&
+                      message.browser_trace_peer !== node) entry.tracePeer = message.browser_trace_peer;
                   entry.protocol = message.version;
                   entry.ioAck = true;
                   entry.answerTerms = message.answer_terms === true;
@@ -1735,6 +1800,7 @@
                 try {
                   entry.socket.send(JSON.stringify({
                     command: "spawn", request_id:op.id,
+                    browser_trace: browserTrace(self, entry, op.owner),
                     goal: String(goalText || "true"),
                     options: options
                   }));
@@ -2272,7 +2338,11 @@
             var eventSender = null;
             if (actorEventListeners.length && fromPid !== "remote") {
               eventSender = actorEventPid(fromPid || eventFrom || "system");
-              publishActorEvent({type: "sent", from: eventSender, to: actorEventPid(pidText),
+              // A local monitor notification follows the remote exit even when
+              // the first frame took longer in transit than the last one.
+              var trace = this.swiWasmActorWorkers && browserTraces.get(this.swiWasmActorWorkers[this.swiWasm2ShellPid]);
+              publishActorEvent({type: "sent", time:Math.max(Date.now(), trace && trace.last || 0),
+                from: eventSender, to: actorEventPid(pidText),
                 pid: parseSwiWasmQualifiedServiceAddress(pid) || !/^([1-9][0-9]{9}|main|statechart)$/.test(pid) &&
                   !this.parseSwiWasmRemoteActorPid(pid) ? "unknown" : actorEventPid(pid),
                 message: String(messageText || "true")});
@@ -5584,6 +5654,11 @@
           ? null
           : asset(options.sharedDatabaseUrl || '/wasm/shared_db.pl'),
     };
+    if (Array.isArray(options.actorTracePair) && options.actorTracePair.length === 2 &&
+        options.actorTracePair.every(function(origin) {
+          var url = new URL(origin);
+          return url.origin === origin && (url.protocol === 'https:' || isLoopbackHost(url.hostname));
+        })) node.swiWasmTracePair = options.actorTracePair.slice();
     node.swiWasmStatechartInspection = options.statechartInspection === true;
     node.isSwiWasm2Mode = mode === 'worker';
     function emit(type, data) {

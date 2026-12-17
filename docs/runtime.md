@@ -368,6 +368,26 @@ self, which the Worker delivers without the coordinator. Native `received`
 (stage 3 upstream) is not emitted. `tests/wasm/swi_wasm_actor_events.js`
 covers each event with real Workers.
 
+### Distributed browser sessions
+
+In worker mode a host can pass `actorTracePair` to `create` with exactly two
+trusted HTTPS origins (HTTP on loopback for tests). Each must advertise the
+other as `browser_trace_peer` in the WebSocket welcome. With an actor listener
+present, the coordinator attaches a random, shell-specific credential to
+remote actor spawns on those connections. It stays out of Prolog terms and
+actor events. Keep raw outgoing WebSocket frames private. The host should
+configure the pair independently of the program being run.
+
+A `browser_actor_event` from the destination supplies the remote spawn,
+send, exit or registration. The coordinator translates these frames to
+the existing listener events. The remote node supplies a goal name and a
+bounded message preview. Times are mapped to the page clock from the first
+event in the group. Ordering assumes roughly synchronized peer clocks.
+The ordinary monitor transport continues to deliver `down/3` to the worker.
+The worker's retirement drops the credential and requests cleanup on each
+connection. Closing the socket also removes its subscriptions. Hosts without
+a configured pair continue to see local actor events only.
+
 ## Regression coverage
 
 Browser regression drivers and UI checks cover option/child-spec validation,
