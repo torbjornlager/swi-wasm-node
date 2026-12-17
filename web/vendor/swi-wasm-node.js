@@ -143,6 +143,19 @@
       }
 
 
+      // Transport observers receive operation names only, never frames
+      // containing program text, credentials, or reply data.
+      var transportObservers = new WeakMap();
+      function reportTransport(socket, direction, name) {
+        var observer = transportObservers.get(socket);
+        if (!observer || typeof name !== 'string' || !/^[a-z_]{1,48}$/.test(name)) return;
+        try { observer.callback(observer.origin, direction, name); } catch (_) {}
+      }
+      function sendRemoteFrame(socket, frame) {
+        socket.send(JSON.stringify(frame));
+        reportTransport(socket, 'request', frame.command);
+      }
+
       // Credentials belong to the shell worker, never to the page origin,
       // remote socket, actor PID alone, or a Prolog term.
       var browserTraces = new WeakMap();
@@ -169,7 +182,7 @@
         browserTraces.delete(shell);
         Object.values(runtime.swiWasmRemoteActorConnections || {}).forEach(function(entry) {
           if (!entry.tracePeer || entry.socket.readyState !== WebSocket.OPEN) return;
-          try { entry.socket.send(JSON.stringify({command:'browser_trace_close', browser_trace:trace.wire})); }
+          try { sendRemoteFrame(entry.socket, {command:'browser_trace_close', browser_trace:trace.wire}); }
           catch (_) {} // Socket teardown also retires the subscription.
         });
       }
@@ -1374,7 +1387,7 @@
                 timer = setTimeout(function() {
                   if (entry.contextCloseReply) entry.contextCloseReply.finish(new Error("remote context closure timed out: " + node));
                 }, 5000);
-                try { entry.socket.send(JSON.stringify({command:"context_close",request_id:id})); }
+                try { sendRemoteFrame(entry.socket, {command:"context_close",request_id:id}); }
                 catch (error) { entry.contextCloseReply.finish(error); }
               });
             });
@@ -1561,17 +1574,20 @@
                 return;
               }
               entry.socket = socket;
+              if (self.swiWasmTransportObserver) {
+                transportObservers.set(socket, {origin:new URL(node).origin, callback:self.swiWasmTransportObserver});
+              }
               socket.onopen = function() {
                 opened = true;
                 entry.protocol = null;
-                socket.send(JSON.stringify({
+                sendRemoteFrame(socket, {
                   command: "transport_hello",
                   protocol: "web_prolog_browser_actor",
                   version: 1,
                   io_ack: true,
                   browser_pids: true,
                   answer_terms: true
-                }));
+                });
                 self.log("transport", "SWI-WASM connected to remote actor node " + node + ".", "swi-wasm");
               };
               socket.onmessage = function(event) {
@@ -1581,6 +1597,7 @@
                   remoteActorEvent(self, entry, node, message);
                   return;
                 }
+                reportTransport(socket, 'response', message.type);
                 if (message.type === "transport_welcome") {
                   if (message.protocol !== "web_prolog_browser_actor" || message.version !== 1 || message.io_ack !== true || message.browser_pids !== true) {
                     settleReject(new Error("Remote node does not support browser actor routing and acknowledged terminal I/O: " + node));
@@ -1617,7 +1634,7 @@
                     if (entry.namedEarlyDowns) { delete entry.namedEarlyDowns[String(message.pid)]; if (!entry.pendingSpawns.some(function(op) { return op.named; })) entry.namedEarlyDowns={}; }
                     waiter.scopes.forEach(function(scope) { if (!scope.finished) scope.pids.add(remotePid); });
                     if (waiter.cancelled || waiter.scopes.some(function(scope) { return scope.aborted; })) {
-                      try { socket.send(JSON.stringify({command:"exit",pid:message.pid,reason:"kill",request_id:self.reserveSwiWasmActorRef()})); } catch (_) {}
+                      try { sendRemoteFrame(socket, {command:"exit",pid:message.pid,reason:"kill",request_id:self.reserveSwiWasmActorRef()}); } catch (_) {}
                       waiter.reject(new Error("remote named startup cancelled")); return;
                     }
                     self.swiWasmRemoteActorKinds[remotePid] = waiter.kind;
@@ -1798,12 +1815,12 @@
                 if (self.swiWasmClientContextClosed || op.scopes.some(function(scope) { return scope.aborted; })) throw new Error("remote named startup cancelled");
                 entry.pendingSpawns.push(op);
                 try {
-                  entry.socket.send(JSON.stringify({
+                  sendRemoteFrame(entry.socket, {
                     command: "spawn", request_id:op.id,
                     browser_trace: browserTrace(self, entry, op.owner),
                     goal: String(goalText || "true"),
                     options: options
-                  }));
+                  });
                 } catch (error) {
                   entry.pendingSpawns.pop();
                   reject(error);
@@ -1824,13 +1841,13 @@
                 if (self.swiWasmClientContextClosed || op.scopes.some(function(scope) { return scope.aborted; })) throw new Error("remote named startup cancelled");
                 entry.pendingSpawns.push(op);
                 try {
-                  entry.socket.send(JSON.stringify({
+                  sendRemoteFrame(entry.socket, {
                     command: "toplevel_spawn", request_id:op.id,
                     options: self.toplevelSpawnOptionsText(source, session, {
                       timeLimit: timeLimitText || "infinite",
                       idleLimit: idleLimitText || "infinite"
                     })
-                  }));
+                  });
                 } catch (error) {
                   entry.pendingSpawns.pop();
                   reject(error);
@@ -1844,7 +1861,7 @@
             if (!remote) return Promise.resolve(false);
             return this.ensureSwiWasmRemoteActorConnection(remote.node).then(function(entry) {
               entry.toplevelTemplates[String(remote.pid)] = String(templateText || goalText || "true");
-              entry.socket.send(JSON.stringify({
+              sendRemoteFrame(entry.socket, {
                 command: "toplevel_call",
                 pid: remote.pid,
                 goal: String(goalText || "true"),
@@ -1855,7 +1872,7 @@
                   offset: Number(offset || 0),
                   once: once === true
                 })
-              }));
+              });
               return true;
             });
           },
@@ -1871,7 +1888,7 @@
               if (requestedLimit !== "default") {
                 envelope.limit = Number(requestedLimit);
               }
-              entry.socket.send(JSON.stringify(envelope));
+              sendRemoteFrame(entry.socket, envelope);
               return true;
             });
           },
@@ -2364,12 +2381,12 @@
             if (remote) {
               return this.ensureSwiWasmRemoteActorConnection(remote.node).then(function(entry) {
                 if (correlated && entry.socket.protocol !== "web-prolog-sync-v1") return false;
-                entry.socket.send(JSON.stringify({
+                sendRemoteFrame(entry.socket, {
                   command: "send",
                   pid: remote.pid,
                   message: String(messageText || "true"),
                   browser_from: sender
-                }));
+                });
                 return true;
               });
             }
@@ -2558,7 +2575,7 @@
                     spawnMonitor ? entry.endedActors.get(String(remote.pid)) : "no_process");
                   return true;
                 }
-                if (!spawnMonitor) entry.socket.send(JSON.stringify({ command: "monitor", pid: remote.pid, ref: ref }));
+                if (!spawnMonitor) sendRemoteFrame(entry.socket, { command: "monitor", pid: remote.pid, ref: ref });
                 return true;
               }.bind(this));
             }
@@ -2611,7 +2628,7 @@
               // Peer bookkeeping is best effort; never reopen a connection to
               // remove an observation filter that is already gone locally.
               if(entry && entry.socket && entry.socket.readyState===WebSocket.OPEN) {
-                try { entry.socket.send(JSON.stringify({command:"demonitor",ref:ref})); } catch (_) {}
+                try { sendRemoteFrame(entry.socket, {command:"demonitor",ref:ref}); } catch (_) {}
               }
             }.bind(this));
             return Promise.resolve(removed.length>0);
@@ -2697,11 +2714,11 @@
               var remote = remoteToplevel || remoteActor;
               var cleanupRef = this.reserveSwiWasmActorRef();
               return this.ensureSwiWasmRemoteActorConnection(remote.node).then(function(entry) {
-                entry.socket.send(JSON.stringify({
+                sendRemoteFrame(entry.socket, {
                   command: "exit", request_id: cleanupRef,
                   pid: remote.pid,
                   reason: reason
-                }));
+                });
                 return true;
               });
             }
@@ -5103,8 +5120,8 @@
             } finally {
               // Both remote connections render through this terminal. Only
               // then may the writer continue and send its next actor message.
-              socket.send(JSON.stringify({ command: "browser_io_reply",
-                request_id: message.request_id, status: status }));
+              sendRemoteFrame(socket, { command: "browser_io_reply",
+                request_id: message.request_id, status: status });
             }
           },
           prologQuotedText: function(text) {
@@ -5659,6 +5676,7 @@
           var url = new URL(origin);
           return url.origin === origin && (url.protocol === 'https:' || isLoopbackHost(url.hostname));
         })) node.swiWasmTracePair = options.actorTracePair.slice();
+    if (typeof options.onTransport === 'function') node.swiWasmTransportObserver = options.onTransport;
     node.swiWasmStatechartInspection = options.statechartInspection === true;
     node.isSwiWasm2Mode = mode === 'worker';
     function emit(type, data) {

@@ -368,6 +368,10 @@ self, which the Worker delivers without the coordinator. Native `received`
 (stage 3 upstream) is not emitted. `tests/wasm/swi_wasm_actor_events.js`
 covers each event with real Workers.
 
+### Remote protocol labels
+
+A host can pass `onTransport(origin, direction, operation)` to `create` to observe remote actor WebSocket requests and responses. The callback receives the origin, `request` or `response`, and the operation name (for example `spawn` or `spawned`). It receives no frame payloads. Actor trace frames use the separate actor listener. Observer errors do not interrupt delivery.
+
 ### Distributed browser sessions
 
 In worker mode a host can pass `actorTracePair` to `create` with exactly two
