@@ -199,6 +199,14 @@
         // The two nodes can deliver a reply before its request reaches the tab.
         if (trace.offset === undefined) trace.offset = Date.now()-m.time*1000;
         var event = {time:m.time*1000+trace.offset, pid:pid};
+        // The browser parent waits for each spawn acknowledgement. Keep
+        // sibling spawns in that order even if the second node runs behind.
+        // Equal times retain publication order in the diagram.
+        if (parent) {
+          if (trace.spawnParent === from) event.time = Math.max(event.time, trace.spawnTime);
+          trace.spawnParent = from;
+          trace.spawnTime = event.time;
+        }
         switch (m.kind) {
           case 'spawn': Object.assign(event, {type:'spawned', parent:from, goal:m.text}); break;
           case 'send': Object.assign(event, {type:'sent', from:from, message:m.text}); break;
