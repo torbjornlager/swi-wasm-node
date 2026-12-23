@@ -460,3 +460,13 @@ exception retains its source context. Failed directives still raise
 do not reject a load. Shell replacement keeps the previous shell until a
 candidate has started successfully. Clients should report a rejected load
 before asking a query against the new source.
+
+### Selective receive in 0.2.2
+
+In both browser bridges a literal receive selects an arm, then executes its
+body in the caller's clause. This keeps recursive calls in tail position.
+A worker keeps skipped messages in a private FIFO. Each scan tries a fresh
+copy, checks the guard, and removes only a successfully selected message.
+A nested receive can invalidate a candidate. Dynamic calls still use the
+interpreter. The statechart comparison baseline remains the separate
+native-schema pin in dependencies.

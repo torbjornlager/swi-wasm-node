@@ -2908,7 +2908,7 @@ const scenarios = {
     await startToplevel(W);
     // A timed-out callback retains alternatives until cut/exhaustion. Cleanup
     // discards both deferred down messages and host-mailbox messages for its ref.
-    deliver(W, "'$call'((monitor(server,M),monitor(other,U),self(S),send(S,down(other,U,keep)),findall(X,server_yield(42,M,X,[timeout(0),on_timeout((member(X,[a,b]),assertz(swi_wasm_actor_bridge:deferred(down(server,M,old)))))]),Xs),receive({down(other,U,keep)->true}),receive({down(server,M,_) -> Stale=yes},[timeout(0),on_timeout(Stale=no)]),swi_wasm_actor_bridge:receive({never->true},[timeout(0)]),findall(R,swi_wasm_actor_bridge:retiring_server_monitor(R),Retired)),[template(Xs-Stale-Retired)])");
+    deliver(W, "'$call'((monitor(server,M),monitor(other,U),self(S),send(S,down(other,U,keep)),findall(X,server_yield(42,M,X,[timeout(0),on_timeout((member(X,[a,b]),swi_wasm_actor_bridge:defer_message(down(server,M,old),_)))]),Xs),receive({down(other,U,keep)->true}),receive({down(server,M,_) -> Stale=yes},[timeout(0),on_timeout(Stale=no)]),swi_wasm_actor_bridge:receive({never->true},[timeout(0)]),findall(R,swi_wasm_actor_bridge:retiring_server_monitor(R),Retired)),[template(Xs-Stale-Retired)])");
     const m = await nSends(W, 1);
     check(/\[-\(-\(\[a,b\],no\),\[\]\)\],false\)/.test(m[0] || ""), "callback alternatives, flush and barrier: " + m[0]);
     check(host.cleaned.length === 1, "one monitor cleanup for the completed wait");
@@ -2919,7 +2919,7 @@ const scenarios = {
       ["(monitor(server,M),catch(server_yield(42,M,_,[timeout(0),on_timeout(throw(original))]),R,true))", "original"],
       ["(monitor(server,M),self(S),send(S,down(server,M,dead)),catch(server_yield(42,M,_,[]),R,true))", "server_down(dead)"],
       ["(monitor(server,M),once(server_yield(42,M,R,[timeout(0),on_timeout(member(R,[first,second]))])))", "first"],
-      ["(monitor(server,M),assertz(swi_wasm_actor_bridge:deferred(down(other,_,application))),server_yield(42,M,_,[timeout(0)]),clause(swi_wasm_actor_bridge:deferred(down(other,V,application)),true),var(V),R=preserved)", "preserved"]
+      ["(monitor(server,M),swi_wasm_actor_bridge:defer_message(down(other,_,application),_),server_yield(42,M,_,[timeout(0)]),swi_wasm_actor_bridge:deferred(down(other,V,application)),var(V),R=preserved)", "preserved"]
     ];
     for (const [goal, result] of tests) {
       const before = W.sends.length, cleaned = host.cleaned.length;
@@ -3003,10 +3003,10 @@ const scenarios = {
     global.self.swiWasmActorReceive=()=>Promise.resolve(queue.length ? queue.shift() : null);
     global.self.swiWasmActorSend=()=>Promise.resolve(true);
     async function succeeds(goal) { let count=0; await engine.prolog.forEach(goal,()=>count++); return count===1; }
-    check(await succeeds("(monitor(server,M),monitor(other,U),findall(X,server_yield(42,M,X,[timeout(0),on_timeout((member(X,[a,b]),assertz(swi_wasm_actor_bridge:deferred(down(server,M,old)))))]),[a,b]),receive({down(server,M,_)->fail},[timeout(0)]),findall(R,swi_wasm_actor_bridge:retiring_server_monitor(R),[]))"),"compatibility callbacks, deferred/queued flush and barrier");
+    check(await succeeds("(monitor(server,M),monitor(other,U),findall(X,server_yield(42,M,X,[timeout(0),on_timeout((member(X,[a,b]),swi_wasm_actor_bridge:defer_message(down(server,M,old),_)))]),[a,b]),receive({down(server,M,_)->fail},[timeout(0)]),findall(R,swi_wasm_actor_bridge:retiring_server_monitor(R),[]))"),"compatibility callbacks, deferred/queued flush and barrier");
     check(host.cleaned.length===1 && host.swiWasmActorMonitors.length===1 && host.swiWasmActorMonitors[0].pid==="other","compatibility preserves unrelated monitor");
     for (const goal of [
-      "(monitor(server,M),assertz(swi_wasm_actor_bridge:deferred(42-wrong)),\\+server_yield(42,M,wanted,[]))",
+      "(monitor(server,M),swi_wasm_actor_bridge:defer_message(42-wrong,_),\\+server_yield(42,M,wanted,[]))",
       "(monitor(server,M),\\+server_yield(42,M,_,[timeout(0),on_timeout(fail)]))",
       "(monitor(server,M),catch((server_yield(42,M,_,[timeout(0),on_timeout(throw(original))]),fail),original,true))",
       "(monitor(server,M),once(server_yield(42,M,first,[timeout(0),on_timeout(member(first,[first,second]))])))"
@@ -3275,6 +3275,18 @@ const scenarios = {
     const m = await nSends(W, 2);
     check(/resource_error\(time\)/.test(m[0]), "time error while blocked in receive: " + m[0]);
     check(/\[ok\],false\)/.test(m[1] || ""), "then a new call: " + m[1]);
+  },
+  async compiled_receive_fifo(W, check) {
+    W.S.onmessage({data:{command:"start",pid:PID,behaviourSource,
+      source: `loop(0) :- !.
+loop(N) :- receive({step if N>0 -> M is N-1, loop(M)}).
+run :- clause(loop(_),B), sub_term(T,B), nonvar(T), T = swi_wasm_actor_bridge:receive_dispatch(_,_), !,
+       self(S), S ! keep(1), S ! keep(2), S ! step, loop(1),
+       receive({keep(X) if X>1 -> true},[timeout(1),on_timeout(fail)]),
+       receive({keep(Y) -> true}), X=2,Y=1, ` + CLIENT + `@localhost ! fifo_ok.`,
+      goal:'run'}});
+    const m=await nSends(W,1,8000);
+    check(m[0]==='fifo_ok','compiled guarded receive preserves skipped messages: '+m[0]);
   },
   async guard_error_is_a_non_match(W, check) {
     await startToplevel(W);
