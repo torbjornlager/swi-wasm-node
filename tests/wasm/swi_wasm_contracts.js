@@ -2701,6 +2701,10 @@ const scenarios = {
     const before=W.sends.length;
     deliver(W,"'$call'(promise('https://example.org',p,Ref),[template(Ref)])");
     await nSends(W,before+1);
+    // A promise reference may arrive before its asynchronous RPC starts.
+    await until(()=>requests.length >= 2,5000);
+    check(requests.length >= 2,"second RPC dispatched");
+    if (requests.length < 2) return;
     check(requests[1].remoteTimeout===-1&&requests[1].httpTimeout===-1,"worker omission retains backend timeout defaults");
     W.control.hold=["rpc"];
     const next=W.sends.length;
@@ -2711,6 +2715,9 @@ const scenarios = {
     deliver(W,"'$call'((assertz(client_options_cb:answer(chosen)),user:client_ref(Ref),yield(Ref,R,client_options_cb:[timeout(0),on_timeout(answer(R))])),[template(R)])");
     m=await nSends(W,callbackQuery+1);
     check(/\[chosen\],false\)/.test(m[callbackQuery]||""),"qualified callback retains its caller module and answer variable");
+    await until(()=>W.control.held.length > 0,5000);
+    check(W.control.held.length > 0,"pending RPC reached the coordinator");
+    if (!W.control.held.length) return;
     const held=W.control.held.shift();
     W.S.onmessage({data:{command:"reply",id:held.id,ok:true,result:"success([done],false)"}});
     const last=W.sends.length;
