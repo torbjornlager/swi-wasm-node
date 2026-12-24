@@ -2949,8 +2949,12 @@ const scenarios = {
     m = await nSends(W, 3);
     check(/\[failed\],false\)/.test(m[m.length-1] || ""),"setup failure remains failure: "+m[m.length-1]);
     check(host.cleaned.length===2 && host.swiWasmActorMonitors.length===0,"setup failure withdraws monitor");
+    // Installation precedes the request and its toplevel answer. Wait for
+    // both sends so neither can be mistaken for the next call's exception.
+    const expected = W.sends.length + 2;
     deliver(W,"'$call'(server_promise(server,request,Ref,M),[template(Ref-M)])");
-    await until(()=>host.swiWasmActorMonitors.length===1);
+    const replies = await nSends(W, expected);
+    check(/^success[(]/.test(replies[expected - 1] || ""), "successful promise answered before the next request");
     check(host.swiWasmActorMonitors.length===1 && host.cleaned.length===2,"successful promise retains its monitor");
     W.control.monitorError = "install_original";
     const before=W.sends.length;
@@ -3280,7 +3284,9 @@ const scenarios = {
     W.S.onmessage({data:{command:"start",pid:PID,behaviourSource,
       source: `loop(0) :- !.
 loop(N) :- receive({step if N>0 -> M is N-1, loop(M)}).
-run :- clause(loop(_),B), sub_term(T,B), nonvar(T), T = swi_wasm_actor_bridge:receive_dispatch(_,_), !,
+timed :- receive({step -> true},[timeout(1),on_timeout(fail)]).
+run :- clause(loop(_),(receive({(_ if _ -> Tag=1)}),_)), var(Tag),
+       clause(timed,(receive({(_ -> T=1)},[on_timeout(T=timeout),timeout(1)]),_)), var(T),
        self(S), S ! keep(1), S ! keep(2), S ! step, loop(1),
        receive({keep(X) if X>1 -> true},[timeout(1),on_timeout(fail)]),
        receive({keep(Y) -> true}), X=2,Y=1, ` + CLIENT + `@localhost ! fifo_ok.`,
