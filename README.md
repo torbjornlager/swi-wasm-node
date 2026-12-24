@@ -5,7 +5,7 @@ A browser Web Prolog runtime powered by SWI-Prolog WASM, extracted from the
 It provides actors, private query sessions, paging, monitors, statecharts,
 HTTP RPC and browser-to-node WebSocket interoperability without a demonstrator UI.
 
-The initial release retains `swipl-wasm@8.2.5` (SWI-Prolog 10.1.19). The application
+The browser engine uses the same SWI-Prolog 11.0.4 sources as the native node. The application
 supplies terminal/editor presentation, input callbacks and any shared database.
 The packaged default database is empty; tutorial data is only a test fixture.
 The session API supports Worker execution (the default) and main-thread

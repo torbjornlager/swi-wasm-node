@@ -44,7 +44,7 @@ def build(output,native=None,allow_dirty=False):
     selected=['README.md','LICENSE','EXTRACTION.json','package.json','dependencies/swi-wasm.json','dependencies/trinity-host.json','dependencies/swi-prolog-node.json','dependencies/native-schema.json','web/vendor/swi-wasm-node.js','web/vendor/swi-wasm-minimal.html','web/swi_wasm_actor_worker.js','web/swipl-bundle.js']
     for folder in ['docs','tests','third_party']:
         selected.extend(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.qlf'})
-    selected+=['tools/package_runtime.py','tools/test.py','tools/check_statechart_wasm_equivalence.py','tools/serve.py']
+    selected+=['tools/build_engine.sh','tools/engine.Dockerfile','tools/package_runtime.py','tools/test.py','tools/check_statechart_wasm_equivalence.py','tools/serve.py']
     tracked=set(git(ROOT,'ls-files').splitlines())
     for rel in selected:
         if not dirty and rel not in tracked:continue

@@ -48,8 +48,18 @@ interpreter sources are under [prolog/web_prolog/wasm](../prolog/web_prolog/wasm
 The main engine has DOM access and cooperative interruption; Workers can be
 terminated by the browser. Neither remains alive after its page is destroyed.
 
-The bundled engine is pinned to `swipl-wasm@8.2.5` (SWI-Prolog 10.1.19), with
-package integrity and bundle checksum in `dependencies/swi-wasm.json`.
+The browser engine is built directly from the SWI-Prolog 11.0.4 release archive.
+The source checksums and distribution bundle digest are in
+`dependencies/swi-wasm.json`. The build adapts the
+[SWI-Prolog WASM recipe](https://github.com/SWI-Prolog/npm-swipl-wasm/blob/712de241890a6eb030be90bdffc26320f4b3893e/docker/Dockerfile)
+with the stable source archive, Emscripten 6.0.13, zlib 1.4 and PCRE2 10.49.
+See `third_party` for license notices.
+
+Run `sh tools/build_engine.sh /tmp/swipl-bundle.js` with Docker, Python 3,
+Node.js and curl to build a candidate. The script checks the inputs and
+queries the engine version before copying the file. To publish an upgrade,
+replace the bundle and record its SHA-256 in the pin. The package checks
+the digest and tests the running engine against the declared version.
 
 ## Monitor validation and completion
 

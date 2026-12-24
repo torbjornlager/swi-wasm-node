@@ -10,7 +10,7 @@ const {chromium} = require('playwright');
       const errors = []; page.on('pageerror',e=>errors.push(String(e)));
       await page.goto((process.env.RUNTIME_URL || 'http://localhost:8096/')+'vendor/swi-wasm-minimal.html');
       await page.waitForFunction(()=>typeof SwiWasmNode==='object');
-      const checks = await page.evaluate(async mode => {
+      const checks = await page.evaluate(async ({mode, version}) => {
         const checks=[];
         function require(test,label) { if(!test)throw new Error(mode+': '+label);checks.push(label); }
         const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -29,6 +29,9 @@ const {chromium} = require('playwright');
         require(n.open()===first,'open is idempotent');await first;
         require(n.isSwiWasm2Mode===(mode==='worker'),'execution model selected');
         if(mode==='main')require((await readyAnswer).data[0].X==='original','ready event follows source and session initialization');
+        const reported = await n.query('current_prolog_flag(version, V)');
+        const [major, minor, patch] = version.split('.').map(Number);
+        require(Number(reported.data[0].V)===major*10000+minor*100+patch,'pinned SWI engine');
         if(mode==='main') {
           const second=create();let blocked=false;
           try{await second.open()}catch(e){blocked=/already open/.test(e.message)}finally{second.dispose()}
@@ -121,7 +124,7 @@ const {chromium} = require('playwright');
           const replacement=create();await replacement.open();require((await replacement.query('true')).type==='success','fresh main session after startup failure');replacement.dispose();
         }
         return checks;
-      },mode);
+      },{mode,version:require('../../dependencies/swi-wasm.json').engine_version});
       if(mode==='main') {
         await page.locator('#compatibility').click();
         await page.waitForFunction(()=>document.getElementById('status').textContent==='Compatibility check: PASS');
