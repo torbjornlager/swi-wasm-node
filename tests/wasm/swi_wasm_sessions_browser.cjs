@@ -33,6 +33,15 @@ const {chromium} = require('playwright');
         const [major, minor, patch] = version.split('.').map(Number);
         require(Number(reported.data[0].V)===major*10000+minor*100+patch,'pinned SWI engine');
         if(mode==='main') {
+          await n.replaceSwiWasm2Shell('edited(ok).');
+          require((await n.query('edited(ok), \\+ value(original)')).type==='success','replace source and remove stale clauses');
+          await n.replaceSwiWasm2Shell('');
+          require((await n.query('current_predicate(edited/1)')).type==='failure','clear source');
+          let rejected=false;
+          try { await n.replaceSwiWasm2Shell('broken(.'); } catch (_) { rejected=true; }
+          require(rejected,'reject invalid replacement');
+          await n.replaceSwiWasm2Shell(':- dynamic value/1.\nvalue(original).');
+          require((await n.query('value(original)')).type==='success','recover after invalid replacement');
           const second=create();let blocked=false;
           try{await second.open()}catch(e){blocked=/already open/.test(e.message)}finally{second.dispose()}
           require(blocked,'one main session per page');

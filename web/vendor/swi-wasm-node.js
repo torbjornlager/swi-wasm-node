@@ -394,21 +394,26 @@
                   "read(T) :- read_term(T, []).\n" +
                   "read_term(T, _) :- swi_wasm_actor_bridge:swi_wasm_read_term(T).\n");
                 Prolog.query("consult('/swi_wasm_read_shim.pl')").once();
-                Module.FS.writeFile("/user_code.pl", codeToLoad);
-                self.swiWasmOutputBuffer = "";
-                var loadRc = Prolog.query("swi_wasm_actor_bridge:load_private_source_status('/user_code.pl',Status)").once();
-                var loadStatus = loadRc && loadRc.Status !== undefined ? String(loadRc.Status) : "";
-                if (loadStatus !== "ok") {
-                  throw new Error(loadStatus.indexOf("web_prolog_exception:") === 0 ? loadStatus
-                    : "web_prolog_exception:error(system_error(private_source_load_failed),_)");
-                }
-                console.log("[SWI-QUERY] consult ok, output:", self.swiWasmOutputBuffer);
-                self.swiWasmOutputBuffer = "";
+                self.consultMainProgram(codeToLoad);
               } catch(e) { loadErr = e; console.error("[SWI-QUERY] consult threw:", e); }
             } else {
               console.error("[SWI-QUERY] Module.FS not available");
             }
             return loadErr ? Promise.reject(loadErr) : Promise.resolve();
+          },
+          consultMainProgram: function(codeToLoad) {
+            var Module = this.swiWasmModule;
+            var Prolog = this.swiWasmProlog;
+            Module.FS.writeFile("/user_code.pl", codeToLoad);
+            this.swiWasmOutputBuffer = "";
+            var loadRc = Prolog.query("swi_wasm_actor_bridge:load_private_source_status('/user_code.pl',Status)").once();
+            var loadStatus = loadRc && loadRc.Status !== undefined ? String(loadRc.Status) : "";
+            if (loadStatus !== "ok") {
+              throw new Error(loadStatus.indexOf("web_prolog_exception:") === 0 ? loadStatus
+                : "web_prolog_exception:error(system_error(private_source_load_failed),_)");
+            }
+            console.log("[SWI-QUERY] consult ok, output:", this.swiWasmOutputBuffer);
+            this.swiWasmOutputBuffer = "";
           },
           driveSwiWasmMainQuery: function(goal, onAnswer) {
             var drivenGoal = "swi_wasm_actor_bridge:swi_wasm_drive_text(" +
@@ -4536,7 +4541,14 @@
               "session_solution_(Text, Offset, Bindings) :-",
               "    term_string(Goal, Text, [variable_names(Vars),module(user)]),",
               "    offset(Offset, user:Goal),",
-              "    portable_solution_bindings(Vars, Bindings).",
+              "    portable_solution_bindings(Vars, Raw),",
+              (quotes === "string" ? "    printed_session_row(Raw, Bindings)." : "    Bindings = Raw."),
+              // Preserve native strings before JavaScript loses the atom/string distinction.
+              "printed_session_row(Row, Display) :-",
+              "    dict_pairs(Row, _, Pairs),",
+              "    findall(K-Text, (member(K-V,Pairs), nonvar(V), K \\== '_',",
+              "            term_string(V,Text,[quoted(true)])), Shown),",
+              "    dict_pairs(Display,bindings,Shown).",
               "portable_solution_bindings(Vars, Bindings) :-",
               "    ( term_attvars(Vars, []) -> check_portable_wire_term(Vars), dict_create(Bindings, bindings, Vars)",
               "    ; throw(error(representation_error(constraints),_)) ).",
@@ -5534,6 +5546,15 @@
       } else if (data.length) publish({ type: 'success', data: data, more: false });
       else publish({ type: 'failure', more: false });
     }
+    // Reconsult the same file so SWI removes clauses deleted in the editor.
+    // The bridge and the page's input/output callbacks belong to the session.
+    node.replaceSwiWasm2Shell = async function (source) {
+      check();
+      if (!ready) throw new Error('Open a session first');
+      if (running || deferredError !== null)
+        throw new Error('Stop or exhaust the preceding query first');
+      node.consultMainProgram(String(source || ''));
+    };
     node.query = function (goal, queryOptions) {
       check();
       if (!ready) return Promise.reject(new Error('Open a session first'));
@@ -5567,7 +5588,7 @@
         .then(function () {
           check();
           return node.driveSwiWasmMainQuery(driven, function (bindings) {
-            rows.push(sessionDisplayRow(bindings.Bindings));
+            rows.push(sessionDisplayRow(bindings.Bindings, node.swiWasmAssets.language === 'swi'));
           });
         })
         .then(function () {
@@ -5764,14 +5785,14 @@
   }
 
   // Match Worker presentation, including the engine objects' JSON conversion.
-  function sessionDisplayRow(row) {
+  function sessionDisplayRow(row, printed) {
     try {
       row = JSON.parse(JSON.stringify(row));
     } catch (_) {}
     var display = {};
     Object.keys(row || {}).forEach(function (key) {
       if (/^[A-Z_]/.test(key) && key !== '_' && !(row[key] && row[key].$t === 'v'))
-        display[key] = sessionValue(row[key]);
+        display[key] = printed ? row[key] : sessionValue(row[key]);
     });
     return display;
   }

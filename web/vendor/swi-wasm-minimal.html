@@ -135,7 +135,7 @@
         require(answer.type === 'success' &&
           answer.data.length === 1 &&
           answer.data[0].X === '42', 'main session source and query');
-        const ref = window.swiPromiseStart('data:text/plain,success([ok],false).', 1);
+        const ref = window.swiPromiseStart('data:text/plain,%25%20swi_text_1%0Asuccess([ok],false).', 1);
         try {
           const collector = window.swiPromiseClaim(ref);
           const answer = await window.swiPromiseWait(ref, collector, 1);

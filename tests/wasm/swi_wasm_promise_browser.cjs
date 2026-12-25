@@ -3,9 +3,9 @@
 const http=require('node:http');
 module.exports=async function promiseContexts(browser,base) {
   const server=http.createServer((req,res)=>{
-    const url=new URL(req.url,'http://localhost'),goal=url.searchParams.get('goal')||'';
+    const url=new URL(req.url,'http://localhost'),goal=url.searchParams.get('wire_goal')||'';
     const reply=()=>{res.writeHead(200,{'Content-Type':'text/plain','Access-Control-Allow-Origin':'*'});
-      res.end(goal.includes('remote_failure')?'failure.':goal.includes('remote_exception')?'error(boom).':goal.includes('shared_variables')?'success([v(A,A)],false).':'success([v(ok)],false).');};
+      res.write('% swi_text_1\n'); res.end(goal.includes('remote_failure')?'failure.':goal.includes('remote_exception')?'error(boom).':goal.includes('shared_variables')?'success([v(A,A)],false).':'success([v(ok)],false).');};
     if(goal.includes('pending'))setTimeout(reply,400);else reply();
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
