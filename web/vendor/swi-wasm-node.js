@@ -4557,7 +4557,8 @@
               "    terminal_goal(Goal, Expanded),",
               "    offset(Offset, user:Expanded),",
               "    portable_solution_bindings(Vars, Raw),",
-              (quotes === "string" ? "    printed_session_row(Raw, Bindings)." : "    Bindings = Raw."),
+              "    printed_session_row(Raw, Printed),",
+              "    Bindings = answer{raw:Raw, printed:Printed}.",
               "terminal_goal(Parsed, _) :-",
               "    " + quotes + " == chars, acyclic_term(Parsed), sub_term(Term,Parsed),",
               "    compound(Term), compound_name_arity(Term,_,0), !,",
@@ -4571,6 +4572,8 @@
               "printed_session_row(Row, Display) :-",
               "    dict_pairs(Row, _, Pairs),",
               "    findall(K-Text, (member(K-V,Pairs), nonvar(V), K \\== '_',",
+              "% Preserve Portable formatting unless JS would lose a string type.",
+              "            ( " + quotes + " == string -> true ; once((sub_term(S,V),string(S))) ),",
               "            term_string(V,Text,[quoted(true)])), Shown),",
               "    dict_pairs(Display,bindings,Shown).",
               "portable_solution_bindings(Vars, Bindings) :-",
@@ -5612,7 +5615,7 @@
         .then(function () {
           check();
           return node.driveSwiWasmMainQuery(driven, function (bindings) {
-            rows.push(sessionDisplayRow(bindings.Bindings, node.swiWasmAssets.language === 'swi'));
+            rows.push(sessionDisplayRow(bindings.Bindings.raw, bindings.Bindings.printed));
           });
         })
         .then(function () {
@@ -5811,12 +5814,12 @@
   // Match Worker presentation, including the engine objects' JSON conversion.
   function sessionDisplayRow(row, printed) {
     try {
-      row = JSON.parse(JSON.stringify(row));
+      [row, printed] = JSON.parse(JSON.stringify([row, printed]));
     } catch (_) {}
     var display = {};
     Object.keys(row || {}).forEach(function (key) {
       if (/^[A-Z_]/.test(key) && key !== '_' && !(row[key] && row[key].$t === 'v'))
-        display[key] = printed ? row[key] : sessionValue(row[key]);
+        display[key] = Object.prototype.hasOwnProperty.call(printed, key) ? printed[key] : sessionValue(row[key]);
     });
     return display;
   }

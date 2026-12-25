@@ -988,13 +988,15 @@ function createSwiWasmPromiseStore(options) {
     return String(value);
   }
 
-  function displayRows(value) {
-    return structuredList(value).map(function(row) {
+  function displayRows(value, printed) {
+    return structuredList(value).map(function(row, index) {
+      var rendered = printed && printed[index];
       var display = {};
       if (row && typeof row === "object") {
         Object.keys(row).forEach(function(key) {
           if (/^[A-Z_]/.test(key) && key !== "_" && !(row[key] && row[key].$t === "v")) {
-            display[key] = formatValue(row[key]);
+            display[key] = rendered && Object.prototype.hasOwnProperty.call(rendered, key)
+              ? rendered[key] : formatValue(row[key]);
           }
         });
       }
@@ -1022,7 +1024,7 @@ function createSwiWasmPromiseStore(options) {
     args = compound.args;
     if (compound.functor === "success") {
       post("success", {
-        data: printed ? printed.map(function(row) { delete row.$tag; return row; }) : displayRows(args[1]),
+        data: displayRows(args[1], printed),
         more: args[2] === true || args[2] === "true"
       });
     } else if (compound.functor === "failure") {
@@ -1986,6 +1988,8 @@ function createSwiWasmPromiseStore(options) {
       "printed_row(Row, Display) :-",
       "    dict_pairs(Row, _, Pairs),",
       "    findall(K-Text, (member(K-V,Pairs), nonvar(V), K \\== '_',",
+      "% Preserve Portable formatting unless JS would lose a string type.",
+      "            ( " + quotes + " == string -> true ; once((sub_term(S,V),string(S))) ),",
       "            term_string(V,Text,[quoted(true)])), Shown),",
       "    dict_pairs(Display,bindings,Shown).",
       "",
@@ -1995,7 +1999,7 @@ function createSwiWasmPromiseStore(options) {
       "    catch(flush_output(user_output), _, true),",
       "    catch(flush_output(user_error), _, true),",
       "    toplevel_event_text(Message, Text, Details),",
-      "    ( current_prolog_flag(user:double_quotes,string), Message=success(_,Rows,_),",
+      "    ( Message=success(_,Rows,_),",
       "      maplist(is_dict,Rows), maplist(printed_row,Rows,Printed)",
       "    -> _ := actorToplevelEvent(#Message, #Text, #Details, #Printed)",
       "    ;  _ := actorToplevelEvent(#Message, #Text, #Details) ).",
