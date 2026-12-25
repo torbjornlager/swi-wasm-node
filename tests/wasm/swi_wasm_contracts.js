@@ -663,10 +663,10 @@ function compatibilityClientHarness() {
   const text=runtimeSource.slice(runtimeSource.indexOf("            window._swiPromiseStore = "),runtimeSource.indexOf('            return this.loadSwiWasmEngineBundle().then(function() {',runtimeSource.indexOf("            window.swiPromiseStart = function")));
   const fetchMock=(url,options)=>{
     calls.promise.push({url,options});
-    if(calls.hold)return new Promise(resolve=>{calls.complete=()=>resolve({text:()=>Promise.resolve("success([done],false)")});});
-    return Promise.resolve({text:()=>Promise.resolve("success([-(ok,ok)],false)")});
+    if(calls.hold)return new Promise(resolve=>{calls.complete=()=>resolve({text:()=>Promise.resolve("% swi_text_1\nsuccess([done],false)")});});
+    return Promise.resolve({text:()=>Promise.resolve("% swi_text_1\nsuccess([-(ok,ok)],false)")});
   };
-  Function("self","window","fetch",text)(host,global.self,fetchMock);
+  Function("typedRpcAnswer","self","window","fetch",text)(runtime.helpers.typedRpcAnswer,host,global.self,fetchMock);
   const wait=global.self.swiPromiseWait;
   global.self.swiPromiseWait=(...args)=>{calls.wait++;return wait(...args);};
   return calls;
@@ -695,9 +695,10 @@ function isolatedPromiseEngine(mode) {
     context.makeBrowserPromiseRef=()=>"1000000000";
     context.fetch=(url,options)=>new Promise(resolve=>requests.push({resolve,signal:options.signal}));
     const text=runtimeSource.slice(runtimeSource.indexOf("            window._swiPromiseStore = "),runtimeSource.indexOf('            return this.loadSwiWasmEngineBundle().then(function() {',runtimeSource.indexOf("            window.swiPromiseStart = function")));
+    context.typedRpcAnswer=runtime.helpers.typedRpcAnswer;
     vm.runInContext(text,context);
     start=()=>context.swiPromiseStart("https://example.org",100);
-    complete=value=>requests[0].resolve({text:()=>Promise.resolve(value)});
+    complete=value=>requests[0].resolve({text:()=>Promise.resolve("% swi_text_1\n"+value)});
     cancelled=()=>requests[0].signal.aborted;
   }
   const prefix=mode==="worker"?"actorPromise":"swiPromise";
@@ -822,7 +823,7 @@ function remoteNamingPeer(host) {
     constructor(_url,protocols){this.protocol=state.sync&&protocols ? "web-prolog-sync-v1" : "";this.readyState=1;state.sockets.push(this);setImmediate(()=>{if(this.onopen)this.onopen();});}
     emit(m){this.onmessage({data:JSON.stringify(m)});}
     send(text){const m=JSON.parse(text);state.commands.push(m);
-      if(m.command==="transport_hello")return setImmediate(()=>this.emit({type:"transport_welcome",protocol:"web_prolog_browser_actor",version:1,io_ack:true,browser_pids:true,answer_terms:state.answerTerms===true}));
+      if(m.command==="transport_hello")return setImmediate(()=>this.emit({type:"transport_welcome",term_codec:"swi_text_1",protocol:"web_prolog_browser_actor",version:1,io_ack:true,browser_pids:true,answer_terms:state.answerTerms===true}));
       if(state.native&&m.command==="spawn")return nativeSpawn(this,m);
       if(state.native&&m.command==="monitor")return nativeMonitor(this,m);
       if(state.native&&m.command==="exit")return nativeStop(this,String(m.pid),String(m.reason||"true"));
@@ -1192,11 +1193,11 @@ async function rpcHeaderContract(W,check,main) {
   const requests=[],originalFetch=global.fetch;
   let host,engine,run;
   function fetchPeer(url,options={}) {
-    const parsed=new URL(url),goal=parsed.searchParams.get("goal")||"";
+    const parsed=new URL(url),goal=parsed.searchParams.get("wire_goal")||"";
     requests.push({url:parsed,headers:options.headers||{}});
     if(parsed.pathname==="/source.pl")return Promise.resolve({ok:true,text:async()=>"helper(ok)."});
     const body=goal.includes("fixture_pages") ? (parsed.searchParams.get("offset")==="0" ? "success([v(a)],true)." : "success([v(b)],false).") : "success([v(ok)],false).";
-    return Promise.resolve({ok:true,text:async()=>body});
+    return Promise.resolve({ok:true,text:async()=>"% swi_text_1\n"+body});
   }
   try {
     global.resolveBrowserRpcBaseUri=runtime.helpers.resolveBrowserRpcBaseUri;
@@ -1213,10 +1214,10 @@ async function rpcHeaderContract(W,check,main) {
       global.self.swiEnsureFinalFullStop=text=>String(text).replace(/\.?$/,'.');
       global.self.swiRpcGet=url=>{requests.push({url:new URL(runtime.helpers.resolveBrowserRpcLoadUri(url),"https://example.org"),headers:{}});return "helper(ok).";};
       const asyncText=runtimeSource.slice(runtimeSource.indexOf("            window.swiRpcGetAsync = function"),runtimeSource.indexOf("            window.swiAbortRpc = function"));
-      Function("window","fetch",asyncText)(global.self,fetchPeer);
+      Function("typedRpcAnswer","window","fetch",asyncText)(runtime.helpers.typedRpcAnswer,global.self,fetchPeer);
       const storeText=runtimeSource.slice(runtimeSource.indexOf("            window._swiPromiseStore = "),runtimeSource.indexOf('            return this.loadSwiWasmEngineBundle().then(function() {',runtimeSource.indexOf("            window.swiPromiseStart = function")));
       let next=8100000000;
-      Function("self","window","fetch",storeText)({makeBrowserPromiseRef:()=>String(next++)},global.self,fetchPeer);
+      Function("typedRpcAnswer","self","window","fetch",storeText)(runtime.helpers.typedRpcAnswer,{makeBrowserPromiseRef:()=>String(next++)},global.self,fetchPeer);
       global.self.setTimeout=setTimeout;global.self.clearTimeout=clearTimeout;
       run=async goal=>{let count=0;await engine.prolog.forEach(goal,()=>count++);return count===1;};
     } else {
@@ -1258,7 +1259,7 @@ async function rpcDeadlineContract(W,check,main) {
   const requests=[],originalFetch=global.fetch;
   let host,engine,run;
   function fetchPeer(url,options={}) {
-    const parsed=new URL(url),goal=parsed.searchParams.get("goal")||"";
+    const parsed=new URL(url),goal=parsed.searchParams.get("wire_goal")||"";
     requests.push(parsed);
     const aborted=()=>new Promise((resolve,reject)=>{
       if(options.signal.aborted)reject(new Error("aborted"));
@@ -1267,9 +1268,9 @@ async function rpcDeadlineContract(W,check,main) {
     if(goal.includes("fixture_headers"))return aborted();
     return Promise.resolve({ok:true,text:()=>{
       if(goal.includes("fixture_body"))return aborted();
-      if(goal.includes("fixture_resource"))return Promise.resolve("error(error(resource_error(time),fixture)).");
-      if(goal.includes("fixture_pages"))return new Promise(resolve=>setTimeout(()=>resolve(parsed.searchParams.get("offset")==="0"?"success([v(a)],true).":"success([v(b)],false)."),20));
-      return Promise.resolve("success([v(ok)],false).");
+      if(goal.includes("fixture_resource"))return Promise.resolve("% swi_text_1\nerror(error(resource_error(time),fixture)).");
+      if(goal.includes("fixture_pages"))return new Promise(resolve=>setTimeout(()=>resolve(parsed.searchParams.get("offset")==="0"?"% swi_text_1\nsuccess([v(a)],true).":"% swi_text_1\nsuccess([v(b)],false)."),20));
+      return Promise.resolve("% swi_text_1\nsuccess([v(ok)],false).");
     }});
   }
   try {
@@ -1286,10 +1287,10 @@ async function rpcDeadlineContract(W,check,main) {
       global.self.swiEnsureFinalFullStop=text=>String(text).replace(/\.?$/,'.');
       global.self.swiRpcGet=()=>"helper(ok).";
       const asyncText=runtimeSource.slice(runtimeSource.indexOf("            window.swiRpcGetAsync = function"),runtimeSource.indexOf("            window.swiAbortRpc = function"));
-      Function("window","fetch",asyncText)(global.self,fetchPeer);
+      Function("typedRpcAnswer","window","fetch",asyncText)(runtime.helpers.typedRpcAnswer,global.self,fetchPeer);
       const storeText=runtimeSource.slice(runtimeSource.indexOf("            window._swiPromiseStore = "),runtimeSource.indexOf('            return this.loadSwiWasmEngineBundle().then(function() {',runtimeSource.indexOf("            window.swiPromiseStart = function")));
       let next=8100000000;
-      Function("self","window","fetch",storeText)({makeBrowserPromiseRef:()=>String(next++)},global.self,fetchPeer);
+      Function("typedRpcAnswer","self","window","fetch",storeText)(runtime.helpers.typedRpcAnswer,{makeBrowserPromiseRef:()=>String(next++)},global.self,fetchPeer);
       global.self.setTimeout=setTimeout;global.self.clearTimeout=clearTimeout;
       run=async goal=>{let count=0;await engine.prolog.forEach(goal,()=>count++);return count===1;};
     } else {
@@ -2196,7 +2197,7 @@ const scenarios = {
     const a=host.requestSwiWasmWorkerRpc(message,"a").catch(e=>e);const b=host.requestSwiWasmWorkerRpc(message,"b");await Promise.resolve();
     host.disposeSwiWasmPromiseRequest("a","123");await a;
     check(requests[0].signal.aborted&&!requests[1].signal.aborted&&Object.keys(host.swiWasmActorWorkers.a.promiseRequests).length===0,"disposal aborts only the matching Worker's fetch");
-    requests[1].resolve({ok:true,text:()=>Promise.resolve("success([ok],false)")});await b;
+    requests[1].resolve({ok:true,text:()=>Promise.resolve("% swi_text_1\nsuccess([ok],false)")});await b;
     check(Object.keys(host.swiWasmActorWorkers.b.promiseRequests).length===0,"normal completion releases transport registry");
     global.fetch=()=>{throw new Error("setup failure");};
     const err=await host.requestSwiWasmWorkerRpc(message,"a").catch(e=>e);

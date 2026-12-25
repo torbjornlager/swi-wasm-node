@@ -7,6 +7,10 @@
   else root.SwiWasmNode = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function() {
   "use strict";
+      function typedRpcAnswer(text) {
+        if (!text.startsWith("% swi_text_1\n")) throw new Error("Missing swi_text_1 RPC acknowledgement");
+        return text.slice("% swi_text_1\n".length);
+      }
       function normalizeNodeUrl(url) {
         if (typeof url !== "string" || url.trim() === "") {
           return null;
@@ -539,7 +543,7 @@
                 credentials: "same-origin",
                 signal: controller.signal
               }).then(function(response) {
-                return response.text();
+                return response.text().then(typedRpcAnswer);
               }).then(function(text) {
                 if (timer !== null) { clearTimeout(timer); timer = null; }
                 // A task boundary, rather than only a promise microtask,
@@ -599,7 +603,7 @@
                   ? setTimeout(function() { timedOut = true; controller.abort(); }, timeout*1000) : null;
                 var promise;
                 try {
-                  promise = fetch(url, {signal:controller.signal, headers: Object.fromEntries(String(headerText || "").split("\n").filter(Boolean).map(function(line) { var i = line.indexOf(": "); return [line.slice(0, i), Array.from(new TextEncoder().encode(line.slice(i + 2)), function(c) { return String.fromCharCode(c); }).join("")]; }))}).then(function(response) { return response.text(); })
+                  promise = fetch(url, {signal:controller.signal, headers: Object.fromEntries(String(headerText || "").split("\n").filter(Boolean).map(function(line) { var i = line.indexOf(": "); return [line.slice(0, i), Array.from(new TextEncoder().encode(line.slice(i + 2)), function(c) { return String.fromCharCode(c); }).join("")]; }))}).then(function(response) { return response.text().then(typedRpcAnswer); })
                     .catch(function() { return timedOut
                       ? "error(error(rpc_error(http_timeout),rpc/3))." : "error(rpc_error(fetch_failed))."; })
                     .finally(function() { if (timer !== null) clearTimeout(timer); });
@@ -1443,7 +1447,8 @@
             url.pathname = path + "/call";
             url.search = "";
             url.hash = "";
-            url.searchParams.set("goal", "(" + String(message.goal || "true") + ")");
+            url.searchParams.set("term_codec", "swi_text_1");
+            url.searchParams.set("wire_goal", "(" + String(message.goal || "true") + ")");
             url.searchParams.set("template", String(message.template || "true"));
             url.searchParams.set("format", "prolog");
             url.searchParams.set("offset", String(Number(message.offset || 0)));
@@ -1492,7 +1497,7 @@
                   if (detail.length > 240) detail = detail.slice(0, 240) + "...";
                   throw new Error("RPC failed: HTTP " + response.status + (detail ? ": " + detail : ""));
                 }
-                return text;
+                return typedRpcAnswer(text);
               });
             }).catch(function(error) {
               if (timedOut) return "error(error(rpc_error(http_timeout),rpc/3)).";
@@ -1590,6 +1595,7 @@
                 entry.protocol = null;
                 sendRemoteFrame(socket, {
                   command: "transport_hello",
+                  term_codec: "swi_text_1",
                   protocol: "web_prolog_browser_actor",
                   version: 1,
                   io_ack: true,
@@ -1607,7 +1613,7 @@
                 }
                 reportTransport(socket, 'response', message.type);
                 if (message.type === "transport_welcome") {
-                  if (message.protocol !== "web_prolog_browser_actor" || message.version !== 1 || message.io_ack !== true || message.browser_pids !== true) {
+                  if (message.protocol !== "web_prolog_browser_actor" || message.version !== 1 || message.term_codec !== "swi_text_1" || message.io_ack !== true || message.browser_pids !== true) {
                     settleReject(new Error("Remote node does not support browser actor routing and acknowledged terminal I/O: " + node));
                     self.log("error", "Unsupported browser actor transport from " + node + ".", "swi-wasm");
                     socket.close();
@@ -4977,7 +4983,7 @@
               "web_rpc_call_url(BaseRPCURL, GoalAtom, TplAtom, Offset, Lim, Parts, RemoteTimeout, Once, FinalURL) :-",
               "    GoalEnc := encodeURIComponent(#GoalAtom),",
               "    TplEnc  := encodeURIComponent(#TplAtom),",
-              "    atomic_list_concat([BaseRPCURL,'/call?goal=(',GoalEnc,')&template=',TplEnc,",
+              "    atomic_list_concat([BaseRPCURL,'/call?term_codec=swi_text_1&wire_goal=(',GoalEnc,')&template=',TplEnc,",
               "                        '&format=prolog&offset=',Offset], NoLimitURL),",
               "    rpc_url_option(NoLimitURL, limit, Lim, BaseURL),",
               "    rpc_url_option(BaseURL, timeout, RemoteTimeout, TimeoutURL),",
@@ -5040,7 +5046,7 @@
               "    web_rpc_base_url(URL, Opts, BaseRPCURL),",
               "    GoalEnc := encodeURIComponent(#GoalAtom),",
               "    TplEnc  := encodeURIComponent(#TplAtom),",
-              "    atomic_list_concat([BaseRPCURL,'/call?goal=(',GoalEnc,')&template=',TplEnc,",
+              "    atomic_list_concat([BaseRPCURL,'/call?term_codec=swi_text_1&wire_goal=(',GoalEnc,')&template=',TplEnc,",
               "                        '&format=prolog&offset=',Offset], NoLimitURL),",
               "    rpc_url_option(NoLimitURL, limit, Lim, BaseURL),",
               "    collect_rpc_load(Opts, Parts),",
@@ -6047,6 +6053,7 @@
       stripRuntimeErrorScaffolding: stripRuntimeErrorScaffolding,
       exceptionDisplayTerm: exceptionDisplayTerm,
       sanitizeDownReasonTerm: sanitizeDownReasonTerm,
+      typedRpcAnswer: typedRpcAnswer,
       normalizeNodeUrl: normalizeNodeUrl,
       isLoopbackHost: isLoopbackHost,
       resolveBrowserRpcBaseUri: resolveBrowserRpcBaseUri,

@@ -102,7 +102,18 @@ variable sharing through the wire and Worker startup. Local `src_list/1` and
 string reading and restores character reading afterward. Internally supplied
 behaviour code has the same boundary; ordinary user source reads characters.
 Explicit remote source retains the destination's existing loading convention and
-source ordering. No new remote text-mode negotiation is introduced.
+source ordering.
+
+Both engines require a matching `term_codec: "swi_text_1"` in the remote
+actor transport welcome. RPC and promises independently send `wire_goal`
+and `term_codec=swi_text_1` and check for a leading `% swi_text_1` line in
+each Prolog reply. Upgrade the native peer before using this client.
+A failed negotiation stops the operation without replaying it.
+
+Run `node tests/wasm/typed_transport.cjs ../swi-prolog-node` from the checkout
+with Playwright, Chrome and SWI-Prolog available. The test starts its own
+loopback node and checks source, RPC, promises, actors and statechart guards
+in both browser modes.
 
 The regression scenarios `portable_text_worker` and `portable_text_main` in
 `tests/wasm/swi_wasm_contracts.js` run against the real WASM engine. See
