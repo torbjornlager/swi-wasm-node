@@ -291,7 +291,17 @@ my_atom_to_term(Atom, Term, Bindings) :-
 my_atom_to_term_2('', '', []) :-
     !.
 my_atom_to_term_2(Atom, Term, Bindings) :-
-    atom_to_term(Atom, Term, Bindings).
+    chart_term(Atom, Term, Bindings).
+
+% Chart expressions and datamodel use the same session syntax as queries.
+chart_quotes(Mode) :-
+    ( current_prolog_flag(arch, Arch), sub_atom(Arch, _, _, _, wasm)
+    -> current_prolog_flag(user:double_quotes, Mode)
+    ;  Mode = chars ).
+
+chart_term(Atom, Term, Bindings) :-
+    chart_quotes(Mode),
+    read_term_from_atom(Atom, Term, [variable_names(Bindings),double_quotes(Mode)]).
 
 spawn_element_options(Type, Attrs0, Options) :-
     select_option(options(OptionsText), Attrs0, Attrs1, []),
@@ -303,7 +313,7 @@ spawn_element_options(Type, Attrs0, Options) :-
 parse_spawn_options([], []) :-
     !.
 parse_spawn_options(Text, Options) :-
-    catch(atom_to_term(Text, Term, _Bindings), _, fail),
+    catch(chart_term(Text, Term, _Bindings), _, fail),
     !,
     (   is_list(Term)
     ->  Options = Term
@@ -373,7 +383,7 @@ reject_remaining_spawn_attributes(Type, [Name=_|_]) :-
 typed_attribute_value(Value0, Value) :-
     atom(Value0),
     !,
-    atom_to_term(Value0, Parsed, _Bindings),
+    chart_term(Value0, Parsed, _Bindings),
     Value = Parsed.
 typed_attribute_value(Value, Value).
 
@@ -548,7 +558,8 @@ load_datamodel(Text) :-
     setup_call_cleanup(
         open_string(Text, Stream),
         (current_prolog_flag(statechart_wasm:double_quotes,BeforeMode),
-         setup_call_cleanup(set_prolog_flag(statechart_wasm:double_quotes,chars),
+         chart_quotes(Quotes),
+         setup_call_cleanup(set_prolog_flag(statechart_wasm:double_quotes,Quotes),
                             read_datamodel_terms(Stream),
                             set_prolog_flag(statechart_wasm:double_quotes,BeforeMode))),
         close(Stream)),

@@ -2895,6 +2895,7 @@
             });
           },
           swiWasmBehaviourProlog: function() {
+            var quotes = (this.swiWasmAssets && this.swiWasmAssets.language === "swi" ? "string" : "chars");
             return [
               ":- export(maplist/6).",
               ":- export(maplist/7).",
@@ -3130,7 +3131,7 @@
               "    ( Source == '' -> true ; functor(PlainPred, Name, Extra), Arity is Extra+4, abolish(user:Name/Arity), wasm_load_upgrade_source(Source) ),",
               "    functor(PlainPred, Name, Extra), Arity is Extra+4,",
               "    ( current_predicate(user:Name/Arity) -> true ; throw(error(existence_error(procedure, user:Name/Arity), server_upgrade/3)) ).",
-              "wasm_load_upgrade_source(Source) :- setup_call_cleanup(open_string(Source, Stream), wasm_read_upgrade_source(Stream), (close(Stream),set_prolog_flag(user:double_quotes,chars))).",
+              "wasm_load_upgrade_source(Source) :- setup_call_cleanup(open_string(Source, Stream), wasm_read_upgrade_source(Stream), (close(Stream),set_prolog_flag(user:double_quotes," + quotes + "))).",
               "wasm_read_upgrade_source(Stream) :-",
               "    read_term(Stream, Term, [module(user)]),",
               "    ( Term == end_of_file -> true ; wasm_assert_upgrade_term(Term), wasm_read_upgrade_source(Stream) ).",
@@ -3515,6 +3516,7 @@
             ].join("\n");
           },
           swiWasmRpcProlog: function() {
+            var quotes = (this.swiWasmAssets && this.swiWasmAssets.language === "swi" ? "string" : "chars");
             return [
               "% library(wasm), lists, apply pre-loaded at startup",
               "% Experimental browser-only worker actor bridge.",
@@ -3589,13 +3591,13 @@
               "    setup_call_cleanup(",
               "        asserta(behaviour_source_load(Path), Ref),",
               "        user:consult(Path),",
-              "        (erase(Ref), retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,chars))",
+              "        (erase(Ref), retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes," + quotes + "))",
               "    ).",
               "behaviour_source_boundary(Boundary) :-",
               "    prolog_load_context(file, File),",
               "    clause(behaviour_source_load(File), true, Ref), !,",
               "    ( Boundary == begin -> assertz(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,string)",
-              "    ; retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,chars) ).",
+              "    ; retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes," + quotes + ") ).",
               "behaviour_source_boundary(_).",
               "internal_behaviour_loading :-",
               "    prolog_load_context(file, File),",
@@ -4532,7 +4534,7 @@
               "    catch(session_solution_(Text, Offset, Bindings), Error,",
               "          (check_portable_wire_term(Error), throw(Error))).",
               "session_solution_(Text, Offset, Bindings) :-",
-              "    term_string(Goal, Text, [variable_names(Vars),double_quotes(chars),module(user)]),",
+              "    term_string(Goal, Text, [variable_names(Vars),module(user)]),",
               "    offset(Offset, user:Goal),",
               "    portable_solution_bindings(Vars, Bindings).",
               "portable_solution_bindings(Vars, Bindings) :-",
@@ -4541,7 +4543,7 @@
               "",
               "% Legacy demonstrators also cross the Prolog/JS binding boundary.",
               "swi_wasm_drive_text(Text, Bindings) :-",
-              "    term_string(Goal, Text, [variable_names(Vars),double_quotes(chars),module(user)]),",
+              "    term_string(Goal, Text, [variable_names(Vars),module(user)]),",
               "    swi_wasm_drive((call(user:Goal), portable_solution_bindings(Vars, Bindings))).",
               "",
               "swi_wasm_drive(Goal) :-",
@@ -4798,7 +4800,7 @@
               "    format(atom(Name), '_~d', [N]), N1 is N + 1,",
               "    wire_variable_names(Vars, N1, Names).",
               "% Language text uses characters; bridge/library and wire strings stay native.",
-              "language_read(Text, Term) :- term_string(Term, Text, [double_quotes(chars),module(user)]).",
+              "language_read(Text, Term) :- term_string(Term, Text, [module(user)]).",
               "browser_character(Char) :- atom(Char), atom_length(Char,1).",
               "browser_source_text(Text, Source) :-",
               "    ( atom(Text) -> Source=Text ; browser_native_text(Text,Source) ).",
@@ -4811,10 +4813,10 @@
               "browser_materialized_source(Options, Raw, Text) :-",
               "    option(node(Node0),Options,localhost), browser_uri_atom(Node0,Node),",
               "    ( Node == localhost",
-              "    -> format(atom(Text),':- set_prolog_flag(double_quotes,string).~n~s~n:- set_prolog_flag(double_quotes,chars).~n',[Raw])",
+              "    -> format(atom(Text),':- set_prolog_flag(double_quotes,string).~n~s~n:- set_prolog_flag(double_quotes," + quotes + ").~n',[Raw])",
               "    ; Text=Raw ).",
               "",
-              ":- set_prolog_flag(user:double_quotes,chars).",
+              ":- set_prolog_flag(user:double_quotes," + quotes + ").",
               "",
               "wire_read(Text, Term) :- term_string(Term, Text, [double_quotes(string)]).",
               "remote_answer_message(Text, Msg) :-",
@@ -5792,7 +5794,10 @@
     function asset(value) {
       return new URL(value, origin).href;
     }
+    if (options.language !== undefined && !["portable","swi"].includes(options.language))
+      throw new Error("language must be portable or swi");
     node.swiWasmAssets = {
+      language: options.language || "portable",
       workerUrl: asset(options.workerUrl || '/swi_wasm_actor_worker.js'),
       engineUrl: asset(options.engineUrl || '/swipl-bundle.js'),
       prologBaseUrl: asset(options.prologBaseUrl || '/wasm/'),
@@ -6043,6 +6048,7 @@
 
   return {
     create: create,
+    languages: ["portable", "swi"],
     createState: createState,
     methods: methods,
     // listenActorEvents(listener) -> unlisten(): the page's actor events, while listened to.

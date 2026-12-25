@@ -1002,7 +1002,7 @@ function createSwiWasmPromiseStore(options) {
     });
   }
 
-  function actorToplevelEvent(value, text, details) {
+  function actorToplevelEvent(value, text, details, printed) {
     var eventValue = value;
     var compound;
     var args;
@@ -1022,7 +1022,7 @@ function createSwiWasmPromiseStore(options) {
     args = compound.args;
     if (compound.functor === "success") {
       post("success", {
-        data: displayRows(args[1]),
+        data: printed ? printed.map(function(row) { delete row.$tag; return row; }) : displayRows(args[1]),
         more: args[2] === true || args[2] === "true"
       });
     } else if (compound.functor === "failure") {
@@ -1210,6 +1210,7 @@ function createSwiWasmPromiseStore(options) {
   }
 
   function installActorPredicates() {
+    var quotes = (workerConfiguration.assets && workerConfiguration.assets.language === "swi" ? "string" : "chars");
     var bridgeSource = [
       ":- module(swi_wasm_actor_bridge, [",
       "    op(800, xfx, !),",
@@ -1915,7 +1916,7 @@ function createSwiWasmPromiseStore(options) {
       "    format(atom(Name), '_~d', [N]), N1 is N + 1,",
       "    wire_variable_names(Vars, N1, Names).",
       "% Language text uses characters; bridge/library and wire strings stay native.",
-      "language_read(Text, Term) :- term_string(Term, Text, [double_quotes(chars),module(user)]).",
+      "language_read(Text, Term) :- term_string(Term, Text, [module(user)]).",
       "browser_character(Char) :- atom(Char), atom_length(Char,1).",
       "browser_source_text(Text, Source) :-",
       "    ( atom(Text) -> Source=Text ; browser_native_text(Text,Source) ).",
@@ -1928,10 +1929,10 @@ function createSwiWasmPromiseStore(options) {
       "browser_materialized_source(Options, Raw, Text) :-",
       "    option(node(Node0),Options,localhost), browser_uri_atom(Node0,Node),",
       "    ( Node == localhost",
-      "    -> format(atom(Text),':- set_prolog_flag(double_quotes,string).~n~s~n:- set_prolog_flag(double_quotes,chars).~n',[Raw])",
+      "    -> format(atom(Text),':- set_prolog_flag(double_quotes,string).~n~s~n:- set_prolog_flag(double_quotes," + quotes + ").~n',[Raw])",
       "    ; Text=Raw ).",
       "",
-      ":- set_prolog_flag(user:double_quotes,chars).",
+      ":- set_prolog_flag(user:double_quotes," + quotes + ").",
       "",
       "wire_read(Text, Term) :- term_string(Term, Text, [double_quotes(string)]).",
       "remote_answer_message(Text, Msg) :-",
@@ -1958,13 +1959,23 @@ function createSwiWasmPromiseStore(options) {
       "    atom(Module), sub_atom(Module, 0, _, _, 'actor_'), !.",
       "display_formal_error(Formal, Formal).",
       "",
+      "% JS conversion alone makes atoms and strings indistinguishable.",
+      "printed_row(Row, Display) :-",
+      "    dict_pairs(Row, _, Pairs),",
+      "    findall(K-Text, (member(K-V,Pairs), nonvar(V), K \\== '_',",
+      "            term_string(V,Text,[quoted(true)])), Shown),",
+      "    dict_pairs(Display,bindings,Shown).",
+      "",
       "send(Pid0, Message) :- text_node_target(Pid0, Pid), !, send(Pid, Message).",
       "send(terminal, Message) :-",
       "    shell_toplevel_role, !,",
       "    catch(flush_output(user_output), _, true),",
       "    catch(flush_output(user_error), _, true),",
       "    toplevel_event_text(Message, Text, Details),",
-      "    _ := actorToplevelEvent(#Message, #Text, #Details).",
+      "    ( current_prolog_flag(user:double_quotes,string), Message=success(_,Rows,_),",
+      "      maplist(is_dict,Rows), maplist(printed_row,Rows,Printed)",
+      "    -> _ := actorToplevelEvent(#Message, #Text, #Details, #Printed)",
+      "    ;  _ := actorToplevelEvent(#Message, #Text, #Details) ).",
       "",
       "send(Pid, Message) :-",
       "    validate_actor_target(Pid),",
@@ -2174,7 +2185,7 @@ function createSwiWasmPromiseStore(options) {
       "    receive_idle({",
       "        '$call_text'(GoalText, Limit0, Offset, Once) ->",
       "            drain_stale_commands,",
-      "            term_string(PlainGoal, GoalText, [variable_names(Bindings), double_quotes(chars),module(user)]),",
+      "            term_string(PlainGoal, GoalText, [variable_names(Bindings), module(user)]),",
       "            Goal = user:PlainGoal,",
       "            dict_create(Template, bindings, Bindings),",
       "            ( Limit0 == none -> Limits = [] ; must_be(positive_integer, Limit0), Limits = [limit(Limit0)] ), append(Limits, [template(Template), offset(Offset), once(Once)], Options),",
@@ -2440,13 +2451,13 @@ function createSwiWasmPromiseStore(options) {
       "    setup_call_cleanup(",
       "        asserta(behaviour_source_load(Path), Ref),",
       "        user:consult(Path),",
-      "        (erase(Ref), retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,chars))",
+      "        (erase(Ref), retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes," + quotes + "))",
       "    ).",
       "behaviour_source_boundary(Boundary) :-",
       "    prolog_load_context(file, File),",
       "    clause(behaviour_source_load(File), true, Ref), !,",
       "    ( Boundary == begin -> assertz(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,string)",
-      "    ; retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes,chars) ).",
+      "    ; retractall(behaviour_source_block(Ref)), set_prolog_flag(user:double_quotes," + quotes + ") ).",
       "behaviour_source_boundary(_).",
       "internal_behaviour_loading :-",
       "    prolog_load_context(file, File),",

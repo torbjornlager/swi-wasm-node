@@ -23,7 +23,7 @@ const cases = {
            P,[node(U),monitor(true)]),send(P,event(V)),${wait}`
 };
 
-async function check(browser, peer, mode) {
+async function check(browser, peer, mode, language) {
   const page = await browser.newPage();
   // Load local runtime assets on a real loopback document. Both transports
   // go directly to the live actor node, including HTTP pagination.
@@ -39,12 +39,25 @@ async function check(browser, peer, mode) {
   await page.goto(peer+"/call?goal=true");
   await page.addScriptTag({url:"/web/swi_wasm_actor_worker.js"});
   await page.addScriptTag({url:"/web/vendor/swi-wasm-node.js"});
-  await page.evaluate(async mode => {
-    window.n = SwiWasmNode.create({mode, workerUrl:location.origin+"/web/swi_wasm_actor_worker.js",
+  await page.evaluate(async ({mode,language}) => {
+    window.n = SwiWasmNode.create({mode, language, workerUrl:location.origin+"/web/swi_wasm_actor_worker.js",
       engineUrl:location.origin+"/web/swipl-bundle.js", prologBaseUrl:location.origin+"/wasm/",
       sharedDatabaseUrl:null});
-    await n.open({source:""});
-  },mode);
+    await n.open({source:'literal("ab").\nword --> "ab".'});
+  },{mode,language});
+  const expected = language === "swi" ? 'string(X),phrase(word,[97,98])' : 'X==[a,b],phrase(word,[a,b])';
+  const query = 'literal(X), X="ab", '+expected;
+  const result = await page.evaluate(q => n.query(q,{limit:1}),query);
+  assert.equal(result.type,"success",mode+" "+language+" "+JSON.stringify(result));
+  console.log("PASS",mode,language,"source, query and DCG");
+  if (language === "swi") {
+    const child = await page.evaluate(() => n.query(
+      `spawn(test,P,[src_text('test :- exit("ab").'),monitor(true)]),receive({down(P,_,X)->string(X)},[timeout(4),on_timeout(fail)])`,{limit:1}));
+    assert.equal(child.type,"success",mode+" child "+JSON.stringify(child));
+    console.log("PASS",mode,"child source");
+    await page.close();
+    return;
+  }
   for (const [name,goal] of Object.entries(cases)) {
     const query = `U='${peer}',atom_string('π😀',S),V=pair(S,[π,'😀']),once((${goal}))`;
     const result = await page.evaluate(q => n.query(q,{limit:1}),query);
@@ -68,7 +81,9 @@ async function main() {
     const [port] = await Promise.race([once(lines,"line"),once(server,"exit").then(()=>{throw Error("node failed")})]);
     assert.match(port,/^\d+$/);
     browser = await chromium.launch({channel:"chrome"});
-    for (const mode of ["worker","main"]) await check(browser,"http://127.0.0.1:"+port,mode);
+    for (const mode of ["worker","main"]) {
+      for (const language of ["portable","swi"]) await check(browser,"http://127.0.0.1:"+port,mode,language);
+    }
   } finally {
     server.kill();
     if (browser) await browser.close();
