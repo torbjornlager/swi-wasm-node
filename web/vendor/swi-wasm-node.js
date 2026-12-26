@@ -147,17 +147,20 @@
       }
 
 
-      // Transport observers receive operation names only, never frames
+      // Observers receive operation names and optional I/O actor IDs, never frames
       // containing program text, credentials, or reply data.
       var transportObservers = new WeakMap();
-      function reportTransport(socket, direction, name) {
+      function reportTransport(socket, direction, name, ioPid) {
         var observer = transportObservers.get(socket);
         if (!observer || typeof name !== 'string' || !/^[a-z_]{1,48}$/.test(name)) return;
-        try { observer.callback(observer.origin, direction, name); } catch (_) {}
+        try {
+          if (Number.isSafeInteger(ioPid) && ioPid > 0) observer.callback(observer.origin, direction, name, ioPid);
+          else observer.callback(observer.origin, direction, name);
+        } catch (_) {}
       }
-      function sendRemoteFrame(socket, frame) {
+      function sendRemoteFrame(socket, frame, ioPid) {
         socket.send(JSON.stringify(frame));
-        reportTransport(socket, 'request', frame.command);
+        reportTransport(socket, 'request', frame.command, ioPid);
       }
 
       // Credentials belong to the shell worker, never to the page origin,
@@ -1616,7 +1619,8 @@
                   remoteActorEvent(self, entry, node, message);
                   return;
                 }
-                reportTransport(socket, 'response', message.type);
+                reportTransport(socket, 'response', message.type,
+                  message.type === 'io_request' && message.event && message.event.pid);
                 if (message.type === "transport_welcome") {
                   if (message.protocol !== "web_prolog_browser_actor" || message.version !== 1 || message.term_codec !== "swi_text_1" || message.io_ack !== true || message.browser_pids !== true) {
                     settleReject(new Error("Remote node does not support browser actor routing and acknowledged terminal I/O: " + node));
@@ -5292,7 +5296,7 @@
               // Both remote connections render through this terminal. Only
               // then may the writer continue and send its next actor message.
               sendRemoteFrame(socket, { command: "browser_io_reply",
-                request_id: message.request_id, status: status });
+                request_id: message.request_id, status: status }, message.event && message.event.pid);
             }
           },
           prologQuotedText: function(text) {
